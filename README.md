@@ -1,109 +1,67 @@
 # 初墨的播放器
 
-一个功能覆盖较全的 Android 音乐播放器（Java + 传统 View，minSdk 21 / targetSdk 34）。
+一个给自己做的 Android 音乐播放器，顺手也能听网易云和 B 站。Java + 传统 View，没上 Compose；minSdk 21 / targetSdk 34。
 
-## 功能
+最初只是嫌系统播放器太笨：本地歌一多就乱，歌词对不上，切歌还顿一下。后来一点点加，到现在功能有点杂，但常用的东西都摆在明面上，没往三级菜单里藏。
 
-**播放**
-- 本地曲库 + 在线搜索播放（网易云、B 站）
-- 播放模式：列表循环 / 随机播放 / 单曲循环
-- 睡眠定时（15/30/60 分钟、本首歌结束）
-- 进度拖动（含缓冲期 seek 排队、拖动期间进度钉住不回弹）
-- 逐字歌词（增强型 LRC `<00:12.50>`）+ 多歌词源优先级（网易云 / 酷狗，失败自动兜底）
-- 桌面悬浮歌词、桌面音乐小组件、媒体通知与锁屏控制（MediaStyle）
+## 能做些什么
 
-**曲库管理**
-- 扫描本地音乐、手动添加扫描目录、屏蔽文件夹
-- 删除歌曲（连带清理同名歌词/封面，并从歌单、收藏、历史中移除）
-- 标签编辑：标题 / 艺术家 / 专辑 / 歌词（jaudiotagger，MP3=USLT、FLAC=LYRICS）
-- 联网自动补全专辑封面（落盘为同名 `.jpg`，每首只联网一次）
+**听歌**
+- 本地曲库 + 在线搜歌：网易云（eapi 不通自动切 xeapi）、B 站（WBI 签名，DASH 优先高码率，下载会校验长度、能续传）；QQ 音乐主要用来补歌词和翻译
+- 列表循环 / 随机 / 单曲循环，倍速、A-B 复读、均衡器、ReplayGain、断点续播
+- 切歌淡入，睡眠定时最后 30 秒慢慢收声再停；耳机或蓝牙断开自动暂停，摇一摇也能切歌
+- 通知栏、锁屏、桌面小组件和悬浮歌词都在
 
-**歌单与收藏**
-- 歌单：新建、重命名、删除、多选添加、上移下移排序、JSON 导入导出
-- 我的收藏（红心），与歌单、播放历史一样支持备份恢复
-- 当前播放队列查看（自动定位到正在播放的那首）
+**歌词**
+- 本地 `.lrc` 和内嵌歌词永远优先，缺了再按设置里的顺序去网易云 / 酷狗 / QQ 找
+- 逐字高亮（`<00:12.50>` 这种增强型 LRC）、翻译、±5 秒时间微调
 
-**远程**
-- WebDAV 串流（PROPFIND 列目录 + Basic 认证 + MediaPlayer 带鉴权头播放）
-- SMB 串流（smbj，本地 HTTP 代理 + Range 支持，边下边播、可拖进度）
+**整理曲库**
+- 扫描本地音乐、手动指定目录、屏蔽文件夹；歌名 / 歌手 / 专辑 / 路径实时搜，排序和首字母索引都有
+- 改标签（MP3 用 USLT、FLAC 用 LYRICS）、联网补封面（同名 `.jpg`，每首只下一次）
+- 删除歌曲会连带收掉同名歌词和封面，歌单、收藏、历史里一并清掉；误删了能从回收站捞回来
+- 歌单新建 / 重命名 / 排序，多选批量加歌单、收藏、删除，JSON 导入导出；听歌统计跟着备份一起走
+- M3U / M3U8 导入导出，SMB 和 WebDAV 远程串流（SMB 走本地 HTTP 代理，能边下边播、拖进度）
 
-**个性化**
-- 深色 / 浅色 / **AMOLED 纯黑**，6 套主题色（靛蓝/樱粉/薄荷/紫罗兰/琥珀/翠绿）
-- 首页分类标签可配置、问候语弹出时间、在线歌词音源优先级、联网补全封面开关
+**其他**
+- 深 / 浅 / AMOLED 纯黑，6 套主题色，首页标签自己排；播放页背景取封面主色，长标题会慢慢滚
+- 有 Root 的话，设置里能手动把自己装进 `/system/framework` 变成系统应用
+- 系统播不了的 APE / WMA 之类，可以切 FFmpeg 解码：先转成 FLAC 缓存再交给播放器
+- 把一段文字交给系统 TTS 合成 WAV，当一首歌塞进队列（下面有接口说明）
 
-**界面与交互**
-- 底部导航「本地 / 发现 / 我的」三个一级入口常驻可见；「我的」聚合页集中收藏、歌单、历史、队列、统计、音效、定时、远程、设置九个快捷入口
-- 悬浮迷你播放条：圆角卡片 + 细进度线 + 收藏按钮，左右滑切歌、上滑展开播放页
-- 曲库内实时搜索（歌名 / 歌手 / 专辑 / 路径）、四种排序、空状态引导、正在播放高亮、常驻「更多」操作菜单
-- 播放队列底部弹层：当前曲目高亮、点击切歌、上移下移、移除、清空；歌曲支持「下一首播放 / 加入队列末尾」
-- 播放页快捷工具：倍速、睡眠定时、均衡器、更多（封面/歌词切换、加入歌单、歌曲信息、桌面悬浮歌词、设置）
-- 听歌统计：累计播放次数、收听时长、Top 歌曲 / 歌手，随备份一起导出
-- 设计系统：60-30-10 配色、8dp 网格、语义色与主色 10 级色阶、48dp 触控目标、WCAG AA 对比度、完整无障碍标签，深浅 / AMOLED / 6 套主题色一致适配
+## 把文字交给它朗读
 
-**v2.1 新增：播放习惯与智能曲库**
-- A-B 片段复读：播放页设 A 起点 / B 终点自动循环，切歌自动取消
-- 摇一摇切歌：四档灵敏度 + 1.5 秒防抖，关闭档不注册传感器
-- 耳机 / 蓝牙断开自动暂停（默认开启，可在设置里关闭）
-- 智能歌单：最近添加 / 最常播放 / 久未播放 / 超长曲目，自动生成，支持一键播放全部与随机播放
-- M3U8 歌单导出、M3U 歌单导入（绝对路径 / 小写路径 / 文件名三级匹配，去重后加入队列，不改动磁盘文件）
-- 歌词时间校准：±5 秒、100ms 步进，播放页与设置页共用，偏好随备份导出
+`TextToAudioActivity` 是 exported 的，别的 App 不用权限就能把纯文本丢过来。
 
-**v2.2 新增：文本转音频（接收文本生成音频）**
-- 输入或粘贴任意文字，用系统文字转语音引擎离线合成 WAV，作为一首本地曲目进入播放队列
-- 语速 / 音调 0.5x–2.0x 可调并持久化；单次最多 4000 字，超长自动截断并提示
-- 生成记录保留最近 30 条，支持播放 / 下一首播放 / 加入队列末尾 / 复制原文 / 删除，元数据随备份导出
-- 生成的音频可直接用倍速、A-B 复读、均衡器、收藏、通知栏与锁屏控制，与本地歌曲完全一致
-- 「我的」页一级入口；同时对外开放 Intent 接口（见下一节）
-
-**v2.3 新增：批量管理与播放质感**
-- 曲库多选：勾选多首后批量加入歌单（支持现场新建）、批量收藏（已在收藏里的自动跳过并如实报数）、批量删除（二次确认，复用单曲删除的同一套清理逻辑）
-- 播放页氛围背景：按当前封面主色生成极淡上下渐变，饱和度压到 0.22、亮度锁定在背景侧，正文对比度不受封面明暗影响；无真实封面时回退到主题柔色
-- 切歌淡入：起播约 350ms 从 0 升到正常音量，消除切歌瞬间的突变
-- 睡眠定时渐弱：最后 30 秒音量线性降到 0 再暂停（不足 40 秒的定时不启用），醒后续播音量自动恢复
-- 播放页「下一首」预告：随机模式下自动隐藏，不制造假确定性
-- 排序新增「按专辑」「最近添加（新 → 旧）」，文件时间带缓存避免反复读盘
-
-## 对外接口（文本转音频）
-
-`TextToAudioActivity` 在 `AndroidManifest.xml` 中声明 `android:exported="true"`，注册三个 intent-filter，
-其他 App 无需任何权限即可把文本交给初墨合成并播放。
-
-### 1. 系统分享
-
-任意 App 执行 `ACTION_SEND` + `text/plain`，初墨会以「**朗读文本**」出现在分享菜单里：
+分享一段 `text/plain` 给「朗读文本」就行；Android 6.0+ 长按选中文字，菜单里也能找到它，只读不回写原文。
 
 ```java
 Intent share = new Intent(Intent.ACTION_SEND);
 share.setType("text/plain");
 share.putExtra(Intent.EXTRA_TEXT, "今天天气不错，适合听一首歌。");
-share.putExtra(Intent.EXTRA_SUBJECT, "天气播报");   // 可选，作为曲目标题
+share.putExtra(Intent.EXTRA_SUBJECT, "天气播报");   // 可选，当曲目标题
 startActivity(Intent.createChooser(share, "分享到"));
 ```
 
-### 2. 选中文字的上下文菜单（Android 6.0+）
-
-`ACTION_PROCESS_TEXT` + `text/plain`，系统会在长按选字菜单里加入「朗读文本」，`EXTRA_PROCESS_TEXT`
-即选中内容。只读文本不会回写原 App。
-
-### 3. 显式 API
+也可以直接调：
 
 | 项 | 值 | 说明 |
 |---|---|---|
-| Action | `com.chumosplayer.action.SPEAK_TEXT` | 固定字符串 |
-| Extra | `com.chumosplayer.extra.TEXT` | `String`，**必填**，待合成文本 |
-| Extra | `com.chumosplayer.extra.TITLE` | `String`，可选，曲目标题；缺省截取正文前 24 字 |
-| Extra | `com.chumosplayer.extra.AUTO_PLAY` | `boolean`，可选，默认 `false` |
+| Action | `com.chumosplayer.action.SPEAK_TEXT` | 固定 |
+| Extra | `com.chumosplayer.extra.TEXT` | `String`，必填 |
+| Extra | `com.chumosplayer.extra.TITLE` | `String`，可选，默认取正文前 24 字 |
+| Extra | `com.chumosplayer.extra.AUTO_PLAY` | `boolean`，默认 `false` |
 
 ```java
 Intent i = new Intent("com.chumosplayer.action.SPEAK_TEXT");
 i.putExtra("com.chumosplayer.extra.TEXT", "今天天气不错，适合听一首歌。");
 i.putExtra("com.chumosplayer.extra.TITLE", "天气播报");
-i.putExtra("com.chumosplayer.extra.AUTO_PLAY", true); // 自动生成并进入播放页
-i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);            // 从非 Activity Context 调用时必需
+i.putExtra("com.chumosplayer.extra.AUTO_PLAY", true);
+i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); // 从非 Activity Context 调用时加
 startActivity(i);
 ```
 
-命令行验证：
+命令行试一下：
 
 ```bash
 adb shell am start -a com.chumosplayer.action.SPEAK_TEXT \
@@ -112,32 +70,28 @@ adb shell am start -a com.chumosplayer.action.SPEAK_TEXT \
   -n com.chumosplayer/.TextToAudioActivity
 ```
 
-### 行为与安全约束
+默认 `AUTO_PLAY=false`，只把字填进输入框，等你点「生成并播放」；设为 `true` 才直接合成。只收纯文本，不接受外部路径，最多 4000 字；WAV 写应用私有目录，不用存储权限，卸载自动清掉。语音由系统 TTS 生成，不联网，所以设备得装好语音包（没中文包会退回默认语言）。
 
-- `AUTO_PLAY=false`（默认）：只把文本填入输入框，用户确认后再点「生成并播放」，保证**用户可控**。
-- `AUTO_PLAY=true`：自动合成，成功后自动进入播放页。
-- 只接收纯文本，**不接受外部输出路径或文件名**；WAV 一律写入应用私有 `filesDir/tts_audio`，不需要存储权限，卸载自动清理。
-- 外部文本统一清洗（不间断空格、首尾空白）并截断到 4000 字；空文本忽略，不会触发播放。
-- 语音由设备系统 TTS 引擎生成，不联网。设备需启用「文字转语音」服务并安装语音数据；缺失时页面提供「前往语音设置」入口，中文语音包缺失会自动回退系统默认语言。
-- 生成的 WAV 走 `ParcelFileDescriptor` 写入（API 21+ 的 `synthesizeToFile` 重载），因此引擎进程可以写应用私有目录。
-
-## 构建
+## 编译
 
 ```powershell
 gradle assembleDebug assembleRelease
 ```
 
-- 需 **JDK 17**：AGP 8.1.4 / Gradle 8.x 无法在 JDK 22 上运行（会报 `Unsupported class file major version 66`）
-- 工作区目录名含非 ASCII 字符，`gradle.properties` 中已通过 `android.overridePathCheck=true` 放行
-- release 开启 **R8 代码收缩 + 资源收缩**，并在 `app/proguard-rules.pro` 中使用 `-dontobfuscate`
-  **（只删无用代码、不改类名，便于排查）**，APK 从 8.35 MB 降到约 4.09 MB
-- `app/libs/*.jar` 为 SMB（smbj + BouncyCastle 等）依赖，必须随仓库提交
+几个坑先说在前面：
 
-> 签名文件 `release.jks` 与口令 `keystore.properties` 已被 `.gitignore` 排除，**不会进入仓库**；
-> 真要发布需自行放置到项目根目录。
+- 用 **JDK 17**。AGP 8.1.4 在 JDK 22 上会报 `Unsupported class file major version 66`。
+- 目录名带中文，`gradle.properties` 里开了 `android.overridePathCheck=true`。
+- release 开了 R8 收缩，但 `app/proguard-rules.pro` 里写了 `-dontobfuscate`，只删无用代码、不改类名，出问题好查。
+- `app/libs/` 下的 jar 和 `ffmpeg-kit-audio.aar` 是离线依赖，得跟着仓库一起提交。
+- `release.jks` 和 `keystore.properties` 没进仓库，真要发版自己放一份到根目录。
 
-## 说明
+## 致谢
 
-- 功能上参考了开源项目 [howshea/ArtisanMusic](https://github.com/howshea/ArtisanMusic)（GPL-3.0）的功能清单，
-  **全部为独立实现，未复制其任何代码**。
-- 依赖：androidx、Material、Gson、jaudiotagger、smbj。
+功能清单参考过 [howshea/ArtisanMusic](https://github.com/howshea/ArtisanMusic)（GPL-3.0），代码是独立写的，没抄。用到了 androidx、Material、Gson、jaudiotagger、smbj、ffmpeg-kit。
+
+---
+
+要是这东西刚好合你胃口，右上角那颗小星星就拜托了，有人点一下真的会让人更愿意继续修 bug (´・ω・`)♡
+
+Star 嘛……本来就是用来伸手要的，不是吗？ (⁄ ⁄•⁄ω⁄•⁄ ⁄) ｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡
