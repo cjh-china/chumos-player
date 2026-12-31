@@ -64,8 +64,15 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
     private LinearLayout llLyrics;
     private final List<LrcParser.Line> lyricsLines = new ArrayList<>();
     private final List<TextView> lyricViews = new ArrayList<>();
+    /** 歌词翻译（APlayer 歌词翻译）：每行歌词下方的译文小字，可为 null */
+    private final List<TextView> translationViews = new ArrayList<>();
+    private final List<LrcParser.Line> translationLines = new ArrayList<>();
+    private boolean translationOnBind = false;
+    private String boundTranslation = null;
     private int activeLyric = -1;
     private String boundLrc;
+    private static final android.util.LruCache<String, String> TRANSLATION_CACHE =
+            new android.util.LruCache<>(64);
     /** 当前高亮行的逐字信息（普通歌词为空），用于逐字高亮 */
     private List<LrcParser.Word> activeWords = java.util.Collections.emptyList();
     private int activeWord = -1;
@@ -84,15 +91,17 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
     /** 进度驱动：PlayService 不主动回调 onProgress，这里自行定时读取并刷新进度与歌词 */
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private int toolTick;
+    /** 界面是否可见：不可见时停掉 300ms 进度轮询，避免后台空耗电 */
+    private boolean uiVisible = false;
     private final Runnable progressTick = new Runnable() {
         @Override
         public void run() {
-            if (bound && playService != null) {
+            if (uiVisible && bound && playService != null) {
                 applyProgress(playService.position(), playService.duration());
                 // 定时倒计时每 3 秒刷新一次即可，不必每帧 setText
                 if (++toolTick % 10 == 0) refreshTools();
             }
-            uiHandler.postDelayed(this, 300);
+            if (uiVisible) uiHandler.postDelayed(this, 300);
         }
     };
 
@@ -149,8 +158,10 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
             bound = true;
             playService.addListener(NowPlayingActivity.this);
             refreshAll();
-            uiHandler.removeCallbacks(progressTick);
-            uiHandler.post(progressTick);
+            if (uiVisible) {
+                uiHandler.removeCallbacks(progressTick);
+                uiHandler.post(progressTick);
+            }
         }
 
         @Override
@@ -165,9 +176,30 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
         com.chumosplayer.util.SettingsManager.applyTheme(this); // 纯黑/主题色
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_now_playing);
+        // 播放页保持屏幕常亮（APlayer 的 Keep screen on）
+        try {
+            if (com.chumosplayer.util.SettingsManager.isKeepScreenOn(this)) {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        } catch (Exception ignore) { }
 
         ivCover = findViewById(R.id.iv_np_cover);
         coverContainer = findViewById(R.id.cover_container);
+        // 矮屏适配：封面宽高取「容器可用宽高较小值」且不超过原来的 280dp，避免被父容器裁切
+        coverContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l;
+            int h = b - t;
+            if (w <= 0 || h <= 0) return;
+            int maxSize = Math.round(280f * getResources().getDisplayMetrics().density);
+            int size = Math.min(maxSize, Math.min(w, h));
+            if (size <= 0) return;
+            android.view.ViewGroup.LayoutParams lp = ivCover.getLayoutParams();
+            if (lp.width != size || lp.height != size) {
+                lp.width = size;
+                lp.height = size;
+                ivCover.setLayoutParams(lp);
+            }
+        });
         tvTitle = findViewById(R.id.tv_np_title);
         tvSubtitle = findViewById(R.id.tv_np_subtitle);
         tvNpNext = findViewById(R.id.tv_np_next);
@@ -696,6 +728,10 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
         boundLrc = lrc;
         lyricsLines.clear();
         lyricViews.clear();
+        translationViews.clear();
+        translationLines.clear();
+        boundTranslation = null;
+        translationOnBind = com.chumosplayer.util.SettingsManager.isLyricTranslation(this);
         llLyrics.removeAllViews();
         activeLyric = -1;
         activeWords = java.util.Collections.emptyList();
@@ -713,18 +749,95 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
         hasLyrics = true;
         showingLyrics = true;
         for (LrcParser.Line line : lyricsLines) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView tv = new TextView(this);
             tv.setText(line.text.isEmpty() ? " " : line.text);
             tv.setTextSize(16);
             tv.setTextColor(getResources().getColor(R.color.lyric_normal));
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(8), 0, dp(8));
+            tv.setPadding(0, dp(8), 0, translationOnBind ? dp(1) : dp(8));
+            row.addView(tv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            TextView tr = null;
+            if (translationOnBind) {
+                tr = new TextView(this);
+                tr.setTextSize(13);
+                tr.setTextColor(getResources().getColor(R.color.lyric_normal));
+                tr.setAlpha(0.72f);
+                tr.setGravity(Gravity.CENTER);
+                tr.setPadding(0, 0, 0, dp(6));
+                tr.setVisibility(View.GONE);
+                row.addView(tr, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
             // 点击任意歌词行也可切回封面
+            final boolean hasTrans = tr != null;
+            row.setOnClickListener(v -> toggleLyricsCover());
             tv.setOnClickListener(v -> toggleLyricsCover());
-            llLyrics.addView(tv);
+            llLyrics.addView(row);
             lyricViews.add(tv);
+            translationViews.add(tr);
+            if (hasTrans) tr.setOnClickListener(v -> toggleLyricsCover());
         }
         applyViewMode();
+        if (translationOnBind) {
+            tryFetchTranslation(s);
+        }
+    }
+
+    /** 获取并显示歌词翻译（仅网易云 tlyric）；失败不打扰用户 */
+    private void tryFetchTranslation(final Song s) {
+        if (s == null || !translationOnBind) return;
+        final String key = s.online ? ("u:" + s.url + "#" + s.id) : ("p:" + s.path);
+        String cached = TRANSLATION_CACHE.get(key);
+        if (cached != null) {
+            applyTranslation(cached);
+            return;
+        }
+        new Thread(() -> {
+            String tr = null;
+            try {
+                tr = com.chumosplayer.util.LrcFetcher.fetchTranslationBlocking(s);
+            } catch (Exception ignore) { }
+            final String result = tr;
+            if (result == null || result.trim().isEmpty()) return;
+            TRANSLATION_CACHE.put(key, result);
+            runOnUiThread(() -> {
+                if (!bound || playService == null || !translationOnBind) return;
+                Song cur = playService.currentSong();
+                if (cur == null || !key.equals(cur.online
+                        ? ("u:" + cur.url + "#" + cur.id) : ("p:" + cur.path))) return;
+                applyTranslation(result);
+            });
+        }, "lrc-translation").start();
+    }
+
+    /** 把翻译歌词按时间对到每行歌词下方 */
+    private void applyTranslation(String tr) {
+        if (tr == null || tr.equals(boundTranslation)) return;
+        boundTranslation = tr;
+        translationLines.clear();
+        translationLines.addAll(LrcParser.parse(tr));
+        if (translationLines.isEmpty()) return;
+        for (int i = 0; i < lyricViews.size() && i < translationViews.size(); i++) {
+            TextView tv = translationViews.get(i);
+            if (tv == null) continue;
+            long time = lyricsLines.get(i).timeMs;
+            String text = null;
+            for (LrcParser.Line l : translationLines) {
+                if (Math.abs(l.timeMs - time) <= 250) { text = l.text; break; }
+            }
+            if (text != null && !text.trim().isEmpty()) {
+                tv.setText(text);
+                tv.setVisibility(View.VISIBLE);
+            } else {
+                tv.setVisibility(View.GONE);
+            }
+        }
     }
 
     /** 缺歌词时联网抓取（按设置的音源优先级）；成功后重绑歌词 */
@@ -804,7 +917,8 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
                 updateWordHighlight(curMs);
             }
             // 让高亮行中心对齐歌词区中心（行高变化时也居中，避免错位）
-            int target = cur.getTop() + cur.getHeight() / 2 - scrollLyrics.getHeight() / 2;
+            View rowView = (View) cur.getParent();
+            int target = rowView.getTop() + rowView.getHeight() / 2 - scrollLyrics.getHeight() / 2;
             scrollLyrics.smoothScrollTo(0, Math.max(0, target));
         }
     }
@@ -827,7 +941,32 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        uiVisible = true;
+        // 从设置页改了「歌词翻译」后返回：重新绑定歌词以显示/隐藏译文
+        if (bound && playService != null) {
+            Song cur = playService.currentSong();
+            boolean nowTrans = com.chumosplayer.util.SettingsManager.isLyricTranslation(this);
+            if (cur != null && nowTrans != translationOnBind) {
+                boundLrc = null;
+                bindLyrics(cur);
+            }
+            uiHandler.removeCallbacks(progressTick);
+            uiHandler.post(progressTick);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        uiVisible = false;
+        uiHandler.removeCallbacks(progressTick);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        uiVisible = false;
         uiHandler.removeCallbacks(progressTick);
         if (coverSpin != null) {
             coverSpin.cancel();

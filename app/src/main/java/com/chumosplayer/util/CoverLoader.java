@@ -32,6 +32,18 @@ public class CoverLoader {
         void onCoverLoaded(boolean hasRealCover);
     }
 
+    /** 清除某首歌的封面缓存（设置自定义封面后调用，下次重新加载） */
+    public static void evict(Song song) {
+        if (song == null) return;
+        String key = song.online ? song.pic : song.path;
+        if (key != null) CACHE.remove(key);
+    }
+
+    /** 清空内存中的封面缓存（设置里清除缓存时调用） */
+    public static void clearCache() {
+        try { CACHE.clear(); } catch (Exception ignore) { }
+    }
+
     public static void load(ImageView view, Song song) {
         load(view, song, null);
     }
@@ -104,8 +116,8 @@ public class CoverLoader {
             // 0) 下载时保存的同目录同名封面（优先，root 设备自定义目录也能读到）
             Bitmap side = loadSidecar(s);
             if (side != null) return side;
-            // 1) MediaStore 专辑封面
-            if (ctx != null) {
+            // 1) MediaStore 专辑封面（外部打开/手动扫描的歌曲可能没有媒体库 id）
+            if (ctx != null && s.id > 0) {
                 try (InputStream in = ctx.getContentResolver()
                         .openInputStream(MusicLoader.albumArtUri(s.id))) {
                     if (in != null) {
@@ -159,17 +171,8 @@ public class CoverLoader {
                         || "未知歌手".equals(s.artist)) ? "" : s.artist.trim();
                 String kw = (artist.isEmpty() ? s.title : artist + " " + s.title);
                 if (kw == null || kw.trim().isEmpty()) return null;
-                java.util.List<Song> res = com.chumosplayer.net.NeteaseClient
-                        .search(kw.trim(), 1);
-                String pic = null;
-                if (res != null) {
-                    for (Song r : res) {
-                        if (r != null && r.pic != null && !r.pic.isEmpty()) {
-                            pic = r.pic;
-                            break;
-                        }
-                    }
-                }
+                // 按相似度挑最匹配的候选封面（APlayer 的封面搜索修复），而不是取第一条
+                String pic = com.chumosplayer.net.NeteaseClient.searchCover(s.title, s.artist);
                 if (pic == null) return null;
                 Bitmap bmp = loadNetwork(pic);
                 if (bmp != null) saveSidecar(s, bmp);

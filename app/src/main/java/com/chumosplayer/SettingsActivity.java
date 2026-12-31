@@ -33,7 +33,7 @@ public class SettingsActivity extends AppCompatActivity {
     private static final String[] SHAKE_LABELS = {"关闭", "灵敏", "标准", "迟钝"};
 
     /** 首页分类标签（与 SettingsManager.TAB_KEYS 顺序一致） */
-    private static final String[] TAB_LABELS = {"歌曲", "艺术家", "专辑", "文件夹", "最近"};
+    private static final String[] TAB_LABELS = {"歌曲", "艺术家", "专辑", "文件夹", "最近", "流派"};
 
     private TextView tvDark, tvSpeed, tvRecent, tvEq, tvBass, tvVirtual, tvFloat, tvTagEditor;
     private TextView tvGreeting;
@@ -49,7 +49,11 @@ public class SettingsActivity extends AppCompatActivity {
     private TextView tvGrantStatus;
     private TextView tvSystemApp;
     /** v2.1：播放习惯 */
-    private TextView tvShake, tvUnplug, tvLyricOffset;
+    private TextView tvShake, tvUnplug, tvLyricOffset, tvBtLyric;
+    /** APlayer 完整功能移植：字号 / 翻译 / 焦点 / 断点 / 自动播放 / 跳过片头 / RG / 常亮 / 过滤 / 文件名 / 恢复 / 缓存 */
+    private TextView tvFontScale, tvLyricTrans, tvFocus, tvBreakpoint, tvAutoPlay,
+            tvSkip, tvRg, tvKeepScreen, tvScanFilter, tvShowFilename, tvRestoreDeleted,
+            tvClearCache;
     /** 运行时权限请求码 */
     private static final int REQ_ALL_PERMS = 100;
     private com.chumosplayer.playback.PlayService playService;
@@ -123,6 +127,19 @@ public class SettingsActivity extends AppCompatActivity {
         tvShake = findViewById(R.id.tv_shake_value);
         tvUnplug = findViewById(R.id.tv_unplug_value);
         tvLyricOffset = findViewById(R.id.tv_lyric_offset_value);
+        tvBtLyric = findViewById(R.id.tv_bt_lyric_value);
+        tvFontScale = findViewById(R.id.tv_font_scale_value);
+        tvLyricTrans = findViewById(R.id.tv_lyric_translation_value);
+        tvFocus = findViewById(R.id.tv_focus_value);
+        tvBreakpoint = findViewById(R.id.tv_breakpoint_value);
+        tvAutoPlay = findViewById(R.id.tv_autoplay_value);
+        tvSkip = findViewById(R.id.tv_skip_value);
+        tvRg = findViewById(R.id.tv_rg_value);
+        tvKeepScreen = findViewById(R.id.tv_keep_screen_value);
+        tvScanFilter = findViewById(R.id.tv_scan_filter_value);
+        tvShowFilename = findViewById(R.id.tv_show_filename_value);
+        tvRestoreDeleted = findViewById(R.id.tv_restore_deleted_value);
+        tvClearCache = findViewById(R.id.tv_clear_cache_value);
 
         refreshValues();
 
@@ -152,10 +169,24 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.row_restore).setOnClickListener(v -> doRestore());
         findViewById(R.id.row_shake).setOnClickListener(v -> pickShakeLevel());
         findViewById(R.id.row_unplug).setOnClickListener(v -> toggleUnplug());
+        findViewById(R.id.row_bt_lyric).setOnClickListener(v -> toggleBluetoothLyric());
         findViewById(R.id.row_lyric_offset).setOnClickListener(v ->
                 com.chumosplayer.util.LyricOffsetDialog.show(this));
         findViewById(R.id.row_m3u_export).setOnClickListener(v -> doM3uExport());
         findViewById(R.id.row_m3u_import).setOnClickListener(v -> doM3uImport());
+        // ---- APlayer 完整功能移植 ----
+        findViewById(R.id.row_font_scale).setOnClickListener(v -> pickFontScale());
+        findViewById(R.id.row_lyric_translation).setOnClickListener(v -> toggleLyricTranslation());
+        findViewById(R.id.row_focus).setOnClickListener(v -> toggleIgnoreFocus());
+        findViewById(R.id.row_breakpoint).setOnClickListener(v -> toggleBreakpoint());
+        findViewById(R.id.row_autoplay).setOnClickListener(v -> pickAutoPlay());
+        findViewById(R.id.row_skip).setOnClickListener(v -> pickSkipIntroOutro());
+        findViewById(R.id.row_rg).setOnClickListener(v -> pickReplayGain());
+        findViewById(R.id.row_keep_screen).setOnClickListener(v -> toggleKeepScreen());
+        findViewById(R.id.row_scan_filter).setOnClickListener(v -> pickScanFilter());
+        findViewById(R.id.row_show_filename).setOnClickListener(v -> toggleShowFileName());
+        findViewById(R.id.row_restore_deleted).setOnClickListener(v -> restoreDeletedSongs());
+        findViewById(R.id.row_clear_cache).setOnClickListener(v -> clearCache());
 
         bindService(new android.content.Intent(this,
                 com.chumosplayer.playback.PlayService.class), conn,
@@ -229,6 +260,13 @@ public class SettingsActivity extends AppCompatActivity {
     private void toggleUnplug() {
         SettingsManager.setPauseOnUnplug(this,
                 !SettingsManager.isPauseOnUnplug(this));
+        refreshValues();
+    }
+
+    private void toggleBluetoothLyric() {
+        SettingsManager.setBluetoothLyricEnabled(this,
+                !SettingsManager.isBluetoothLyricEnabled(this));
+        com.chumosplayer.playback.PlayService.refreshBluetoothLyricGlobal();
         refreshValues();
     }
 
@@ -674,6 +712,217 @@ public class SettingsActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ---- APlayer 完整功能移植：设置项 ----
+
+    private static final String[] FONT_LABELS = {"小 (85%)", "标准 (100%)", "大 (115%)", "特大 (130%)"};
+    private static final String[] AUTO_PLAY_LABELS = {"关闭", "插入耳机时", "启动应用时"};
+    private static final String[] RG_MODE_LABELS = {"关闭", "单曲增益 (Track)", "专辑增益 (Album)"};
+
+    private void pickFontScale() {
+        int cur = SettingsManager.getFontScaleIndex(this);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("界面字体大小")
+                .setSingleChoiceItems(FONT_LABELS, cur, (d, which) -> {
+                    SettingsManager.setFontScaleIndex(this, which);
+                    d.dismiss();
+                    recreate(); // 让新字号立即生效
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void toggleLyricTranslation() {
+        SettingsManager.setLyricTranslation(this, !SettingsManager.isLyricTranslation(this));
+        refreshValues();
+    }
+
+    private void toggleIgnoreFocus() {
+        SettingsManager.setIgnoreAudioFocus(this, !SettingsManager.isIgnoreAudioFocus(this));
+        refreshValues();
+    }
+
+    private void toggleBreakpoint() {
+        SettingsManager.setRememberPosition(this, !SettingsManager.isRememberPosition(this));
+        if (!SettingsManager.isRememberPosition(this)) {
+            com.chumosplayer.util.PlayStateStore.clear(this);
+        }
+        refreshValues();
+    }
+
+    private void pickAutoPlay() {
+        int cur = SettingsManager.getAutoPlay(this);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("自动播放")
+                .setMessage("断开耳机 / 蓝牙仍按「播放习惯」里的设置自动暂停。")
+                .setSingleChoiceItems(AUTO_PLAY_LABELS, cur, (d, which) -> {
+                    SettingsManager.setAutoPlay(this, which);
+                    refreshValues();
+                    d.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickSkipIntroOutro() {
+        final boolean on = SettingsManager.isSkipIntroOutro(this);
+        String cur = on ? ("已开启 · 片头 " + SettingsManager.getSkipIntroSec(this)
+                + " 秒 / 片尾 " + SettingsManager.getSkipOutroSec(this) + " 秒") : "已关闭";
+        String[] items = {"关闭", "开启…"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("跳过片头片尾")
+                .setMessage("当前：" + cur + "\n开启后会自动跳过每首歌开头 / 结尾的固定秒数。")
+                .setSingleChoiceItems(items, on ? 1 : 0, (d, which) -> {
+                    if (which == 0) {
+                        SettingsManager.setSkipIntroOutro(this, false);
+                        refreshValues();
+                        d.dismiss();
+                    } else {
+                        SettingsManager.setSkipIntroOutro(this, true);
+                        d.dismiss();
+                        pickSkipSeconds(true);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickSkipSeconds(final boolean intro) {
+        final int[] opts = {0, 3, 5, 10, 15, 30, 60};
+        String[] labels = new String[opts.length];
+        for (int i = 0; i < opts.length; i++) labels[i] = opts[i] == 0 ? "不跳过" : opts[i] + " 秒";
+        int curSec = intro ? SettingsManager.getSkipIntroSec(this) : SettingsManager.getSkipOutroSec(this);
+        int checked = 0;
+        for (int i = 0; i < opts.length; i++) if (opts[i] == curSec) checked = i;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(intro ? "片头跳过秒数" : "片尾跳过秒数")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    if (intro) SettingsManager.setSkipIntroSec(this, opts[which]);
+                    else SettingsManager.setSkipOutroSec(this, opts[which]);
+                    d.dismiss();
+                    if (intro) pickSkipSeconds(false);
+                    else refreshValues();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickReplayGain() {
+        final int mode = SettingsManager.getReplayGainMode(this);
+        final int preamp = SettingsManager.getReplayGainPreamp(this);
+        final boolean peak = SettingsManager.isReplayGainPeakProtection(this);
+        final String[] items = {
+                "关闭",
+                "单曲增益 (Track)",
+                "专辑增益 (Album)",
+                "预放大：" + (preamp > 0 ? "+" : "") + preamp + " dB…",
+                "峰值保护：" + (peak ? "开" : "关")
+        };
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("ReplayGain 音量平衡")
+                .setMessage("读取音频文件里的 ReplayGain 标签，自动平衡不同歌曲的响度。")
+                .setItems(items, (d, which) -> {
+                    if (which <= 2) {
+                        SettingsManager.setReplayGainMode(this, which);
+                        refreshValues();
+                    } else if (which == 3) {
+                        pickReplayGainPreamp();
+                    } else {
+                        SettingsManager.setReplayGainPeakProtection(this, !peak);
+                        refreshValues();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickReplayGainPreamp() {
+        final int[] opts = {-6, -3, 0, 3, 6, 9, 12};
+        String[] labels = new String[opts.length];
+        for (int i = 0; i < opts.length; i++) {
+            labels[i] = (opts[i] > 0 ? "+" : "") + opts[i] + " dB";
+        }
+        int cur = SettingsManager.getReplayGainPreamp(this);
+        int checked = 2;
+        for (int i = 0; i < opts.length; i++) if (opts[i] == cur) checked = i;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("ReplayGain 预放大")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    SettingsManager.setReplayGainPreamp(this, opts[which]);
+                    d.dismiss();
+                    refreshValues();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void toggleKeepScreen() {
+        SettingsManager.setKeepScreenOn(this, !SettingsManager.isKeepScreenOn(this));
+        refreshValues();
+    }
+
+    private void pickScanFilter() {
+        final int[] opts = {0, 10, 30, 60};
+        String[] labels = {"不过滤", "10 秒", "30 秒（默认）", "60 秒"};
+        int cur = SettingsManager.getScanMinDurationSec(this);
+        int checked = 2;
+        for (int i = 0; i < opts.length; i++) if (opts[i] == cur) checked = i;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("过滤短音频")
+                .setMessage("短于该时长的音频不会出现在本地曲库（下载的歌曲不受影响）。")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    SettingsManager.setScanMinDurationSec(this, opts[which]);
+                    refreshValues();
+                    d.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void toggleShowFileName() {
+        SettingsManager.setShowFileName(this, !SettingsManager.isShowFileName(this));
+        refreshValues();
+    }
+
+    private void restoreDeletedSongs() {
+        final int n = com.chumosplayer.util.TrashManager.trashCount();
+        if (n <= 0) {
+            Toast.makeText(this, "回收站里没有可恢复的歌曲", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("恢复误删歌曲")
+                .setMessage("回收站里有 " + n + " 个文件，将按原路径恢复并重新扫描。")
+                .setPositiveButton("恢复", (d, w) -> {
+                    final android.content.Context app = getApplicationContext();
+                    new Thread(() -> {
+                        int count = com.chumosplayer.util.TrashManager.restoreAll(app);
+                        runOnUiThread(() -> {
+                            Toast.makeText(SettingsActivity.this,
+                                    count > 0 ? "已恢复 " + count + " 个文件" : "恢复失败",
+                                    Toast.LENGTH_SHORT).show();
+                            refreshValues();
+                        });
+                    }, "restore-trash").start();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void clearCache() {
+        final long size = com.chumosplayer.util.CacheTools.cacheSize(this);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("清除缓存")
+                .setMessage("当前缓存占用：" + com.chumosplayer.util.CacheTools.formatSize(size)
+                        + "\n\n只清理封面解码 / 临时文件等缓存，不会删除歌曲、歌单和设置。")
+                .setPositiveButton("清除", (d, w) -> {
+                    com.chumosplayer.util.CacheTools.clear(this);
+                    Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show();
+                    refreshValues();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     private void refreshValues() {
         int dm = SettingsManager.getDarkMode(this);
         tvDark.setText(dm >= 0 && dm < DARK_LABELS.length ? DARK_LABELS[dm] : DARK_LABELS[0]);
@@ -702,6 +951,58 @@ public class SettingsActivity extends AppCompatActivity {
                 ? SHAKE_LABELS[shake] : SHAKE_LABELS[0]);
         tvUnplug.setText(SettingsManager.isPauseOnUnplug(this) ? "已开启" : "已关闭");
         tvLyricOffset.setText(lyricOffsetLabel());
+        if (tvBtLyric != null) {
+            tvBtLyric.setText(SettingsManager.isBluetoothLyricEnabled(this)
+                    ? "已开启" : "已关闭");
+        }
+        int fs = SettingsManager.getFontScaleIndex(this);
+        if (tvFontScale != null) {
+            tvFontScale.setText(FONT_LABELS[Math.max(0, Math.min(fs, FONT_LABELS.length - 1))]);
+        }
+        if (tvLyricTrans != null) {
+            tvLyricTrans.setText(SettingsManager.isLyricTranslation(this) ? "已开启" : "已关闭");
+        }
+        if (tvFocus != null) {
+            tvFocus.setText(SettingsManager.isIgnoreAudioFocus(this) ? "已忽略" : "跟随系统");
+        }
+        if (tvBreakpoint != null) {
+            tvBreakpoint.setText(SettingsManager.isRememberPosition(this) ? "已开启" : "已关闭");
+        }
+        if (tvAutoPlay != null) {
+            int ap = SettingsManager.getAutoPlay(this);
+            tvAutoPlay.setText(AUTO_PLAY_LABELS[Math.max(0, Math.min(ap, 2))]);
+        }
+        if (tvSkip != null) {
+            tvSkip.setText(SettingsManager.isSkipIntroOutro(this)
+                    ? "片头 " + SettingsManager.getSkipIntroSec(this) + "s / 片尾 "
+                    + SettingsManager.getSkipOutroSec(this) + "s"
+                    : "已关闭");
+        }
+        if (tvRg != null) {
+            int rg = SettingsManager.getReplayGainMode(this);
+            tvRg.setText(rg <= 0 ? "关闭"
+                    : (RG_MODE_LABELS[Math.min(rg, 2)] + (rg > 0
+                    ? " (" + (SettingsManager.getReplayGainPreamp(this) >= 0 ? "+" : "")
+                    + SettingsManager.getReplayGainPreamp(this) + "dB)" : "")));
+        }
+        if (tvKeepScreen != null) {
+            tvKeepScreen.setText(SettingsManager.isKeepScreenOn(this) ? "已开启" : "已关闭");
+        }
+        if (tvScanFilter != null) {
+            int sec = SettingsManager.getScanMinDurationSec(this);
+            tvScanFilter.setText(sec == 0 ? "不过滤" : sec + " 秒");
+        }
+        if (tvShowFilename != null) {
+            tvShowFilename.setText(SettingsManager.isShowFileName(this) ? "已开启" : "已关闭");
+        }
+        if (tvRestoreDeleted != null) {
+            int tn = com.chumosplayer.util.TrashManager.trashCount();
+            tvRestoreDeleted.setText(tn > 0 ? "可恢复 " + tn + " 个" : "回收站为空");
+        }
+        if (tvClearCache != null) {
+            tvClearCache.setText(com.chumosplayer.util.CacheTools.formatSize(
+                    com.chumosplayer.util.CacheTools.cacheSize(this)));
+        }
         tvSystemApp.setText(com.chumosplayer.util.SystemAppInstaller.isSystemApp(this)
                 ? "已是系统应用" : "未安装（需 Root）");
         updateGrantStatus();

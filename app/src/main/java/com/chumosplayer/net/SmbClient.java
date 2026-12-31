@@ -107,12 +107,14 @@ public final class SmbClient {
         }
     }
 
-    /** 解析 smb:// 地址（纯函数，可在 JVM 单测） */
+    /** 解析 smb:// 地址（纯函数，可在 JVM 单测）；缺少 smb:// 前缀时自动补上 */
     public static Url parseUrl(String url) throws IOException {
-        if (url == null || !url.startsWith("smb://")) {
+        if (url == null || url.trim().isEmpty()) {
             throw new IOException("非法 SMB 地址：" + url);
         }
-        String rest = url.substring("smb://".length());
+        String u = url.trim();
+        if (!u.startsWith("smb://")) u = "smb://" + u;
+        String rest = u.substring("smb://".length());
         int slash = rest.indexOf('/');
         if (slash < 0) throw new IOException("缺少共享名：" + url);
         String hostPort = rest.substring(0, slash);
@@ -136,11 +138,17 @@ public final class SmbClient {
         return new Url(host, port, share, path);
     }
 
-    /** 组装 smb:// 地址（与 parseUrl 互逆） */
+    /** 组装 smb:// 地址（与 parseUrl 互逆）；主机误带 smb:// 前缀时自动剥掉，避免拼出 smb://smb://… */
     public static String buildUrl(String host, int port, String share, String pathInShare) {
-        StringBuilder sb = new StringBuilder("smb://").append(host);
+        String h = host == null ? "" : host.trim();
+        while (h.regionMatches(true, 0, "smb://", 0, 6)) h = h.substring(6).trim();
+        while (h.endsWith("/")) h = h.substring(0, h.length() - 1).trim();
+        String sh = share == null ? "" : share.trim();
+        while (sh.startsWith("/") || sh.startsWith("\\")) sh = sh.substring(1);
+        while (sh.endsWith("/") || sh.endsWith("\\")) sh = sh.substring(0, sh.length() - 1);
+        StringBuilder sb = new StringBuilder("smb://").append(h);
         if (port > 0 && port != 445) sb.append(':').append(port);
-        sb.append('/').append(share);
+        sb.append('/').append(sh);
         String p = pathInShare == null ? "" : pathInShare;
         while (p.startsWith("/")) p = p.substring(1);
         if (!p.isEmpty()) sb.append('/').append(p);

@@ -46,7 +46,7 @@ public class LocalMusicFragment extends Fragment
         implements SongAdapter.Listener, GroupAdapter.Listener {
 
     private static final int MODE_SONG = 0, MODE_ARTIST = 1, MODE_ALBUM = 2,
-            MODE_FOLDER = 3, MODE_RECENT = 4;
+            MODE_FOLDER = 3, MODE_RECENT = 4, MODE_GENRE = 5;
 
     /** 展示用数据 */
     private final List<Song> songs = new ArrayList<>();
@@ -61,13 +61,15 @@ public class LocalMusicFragment extends Fragment
     private GroupAdapter groupAdapter;
     private androidx.swiperefreshlayout.widget.SwipeRefreshLayout swipe;
 
-    private final TextView[] tabs = new TextView[5];
+    private final TextView[] tabs = new TextView[6];
     private View groupBackBar, recyclerGroup, recyclerLocal;
     private TextView groupTitle;
     private View emptyView;
     private TextView tvEmptyTitle, tvEmptyDesc, btnEmptyAction, tvResultCount;
     private EditText etSearch;
     private View btnClear;
+    private RecyclerView recyclerLocalRv;
+    private com.chumosplayer.widget.SectionIndexBar indexBar;
 
     private int mode = MODE_SONG;
     private Group openGroup;
@@ -95,6 +97,18 @@ public class LocalMusicFragment extends Fragment
         adapter = new SongAdapter(songs, this, false);
         rv.setAdapter(adapter);
         recyclerLocal = view.findViewById(R.id.swipe_local); // 外层 SwipeRefreshLayout
+        recyclerLocalRv = rv;
+        indexBar = view.findViewById(R.id.section_index);
+        if (indexBar != null) {
+            indexBar.setListener(label -> {
+                int pos = findSectionPosition(label);
+                if (pos >= 0 && recyclerLocalRv != null
+                        && recyclerLocalRv.getLayoutManager() instanceof LinearLayoutManager) {
+                    ((LinearLayoutManager) recyclerLocalRv.getLayoutManager())
+                            .scrollToPositionWithOffset(pos, 0);
+                }
+            });
+        }
 
         RecyclerView rg = view.findViewById(R.id.recycler_group);
         rg.setLayoutManager(new LinearLayoutManager(requireContext()));
@@ -147,6 +161,7 @@ public class LocalMusicFragment extends Fragment
         tabs[2] = view.findViewById(R.id.tab_album);
         tabs[3] = view.findViewById(R.id.tab_folder);
         tabs[4] = view.findViewById(R.id.tab_recent);
+        tabs[5] = view.findViewById(R.id.tab_genre);
         for (int i = 0; i < tabs.length; i++) {
             final int m = i;
             tabs[i].setOnClickListener(v -> switchMode(m));
@@ -234,6 +249,8 @@ public class LocalMusicFragment extends Fragment
     }
 
     private void doLoad() {
+        genreToken++;
+        final List<Song> oldAll = new ArrayList<>(allSongs);
         allSongs.clear();
         allGroups.clear();
         baseSongs.clear();
@@ -242,6 +259,7 @@ public class LocalMusicFragment extends Fragment
         openGroup = null;
 
         allSongs.addAll(MusicLoader.loadLocal(requireContext()));
+        maybeAppendNewSongs(oldAll, allSongs);
         if (mode == MODE_RECENT) {
             int days = SettingsManager.getRecentDays(requireContext());
             List<Song> recent = MusicLoader.loadRecent(requireContext(), days);
@@ -256,8 +274,63 @@ public class LocalMusicFragment extends Fragment
         }
         if (mode == MODE_ARTIST || mode == MODE_ALBUM || mode == MODE_FOLDER) {
             buildGroups(allSongs);
+        } else if (mode == MODE_GENRE) {
+            loadGenresAsync();
         }
         applyFilter();
+    }
+
+    /** 流派分组需要按 Genre 表逐个查询成员，放到子线程避免卡列表 */
+    private int genreToken = 0;
+
+    private void loadGenresAsync() {
+        final int token = ++genreToken;
+        final List<Song> snapshot = new ArrayList<>(allSongs);
+        final android.content.Context app = requireContext().getApplicationContext();
+        new Thread(() -> {
+            java.util.Map<String, List<Song>> map = MusicLoader.loadGenres(app, snapshot);
+            final List<Group> out = new ArrayList<>();
+            for (java.util.Map.Entry<String, List<Song>> e : map.entrySet()) {
+                List<Song> songsOf = e.getValue();
+                if (songsOf == null || songsOf.isEmpty()) continue;
+                Group g = new Group(e.getKey());
+                g.songs.addAll(songsOf);
+                out.add(g);
+            }
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                if (!isAdded() || token != genreToken || mode != MODE_GENRE) return;
+                allGroups.clear();
+                allGroups.addAll(out);
+                applyFilter();
+            });
+        }, "genre-load").start();
+    }
+
+    /** 重新扫描后把新增歌曲追加到队列末尾（仅当正在按「全部歌曲 / 文件夹」范围播放） */
+    private void maybeAppendNewSongs(List<Song> oldAll, List<Song> newAll) {
+        if (oldAll == null || oldAll.isEmpty() || newAll == null || newAll.isEmpty()) return;
+        if (!com.chumosplayer.playback.PlayService.isReady()) return;
+        Set<String> oldPaths = new HashSet<>();
+        for (Song s : oldAll) if (s.path != null) oldPaths.add(s.path);
+        List<Song> added = new ArrayList<>();
+        for (Song s : newAll) {
+            if (s.path != null && !oldPaths.contains(s.path)) added.add(s);
+        }
+        if (!added.isEmpty()) {
+            try {
+                com.chumosplayer.playback.PlayService.appendNewSongsGlobal(added);
+            } catch (Exception ignore) { }
+        }
+    }
+
+    /** 当前列表对应的跟随范围：全部歌曲 "*" / 文件夹分组 "folder:名字" / 其它 "" */
+    private String currentFollowScope() {
+        if (!query.isEmpty()) return "";
+        if (openGroup != null) {
+            return mode == MODE_FOLDER ? "folder:" + openGroup.name : "";
+        }
+        return mode == MODE_SONG ? "*" : "";
     }
 
     /** 按艺术家 / 专辑 / 文件夹分组 */
@@ -331,8 +404,43 @@ public class LocalMusicFragment extends Fragment
             tvResultCount.setVisibility(View.GONE);
         }
         applyView();
+        updateSectionIndex();
         adapter.notifyDataSetChanged();
         groupAdapter.notifyDataSetChanged();
+    }
+
+    /** 列表模式 + 按标题/歌手/专辑字母排序时显示右侧首字母索引条（APlayer 首字母索引） */
+    private boolean indexSortActive() {
+        return sortMode == 0 || sortMode == 1 || sortMode == 4;
+    }
+
+    private String sectionKey(Song s) {
+        if (s == null) return "";
+        if (sortMode == 1) return safe(s.artist);
+        if (sortMode == 4) return safe(s.album);
+        return safe(s.title);
+    }
+
+    private void updateSectionIndex() {
+        if (indexBar == null) return;
+        boolean show = query.isEmpty() && openGroup == null
+                && (mode == MODE_SONG || mode == MODE_RECENT)
+                && indexSortActive() && songs.size() > 8;
+        indexBar.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** 索引条按下的字母 → 第一首属于该分组（或之后最近分组）的歌曲下标 */
+    private int findSectionPosition(String label) {
+        int target = com.chumosplayer.util.SectionIndexer.labelOrder(label);
+        int nextPos = -1;
+        for (int i = 0; i < songs.size(); i++) {
+            String l = com.chumosplayer.util.SectionIndexer.label(sectionKey(songs.get(i)));
+            if (label.equals(l)) return i;
+            if (nextPos < 0 && com.chumosplayer.util.SectionIndexer.labelOrder(l) > target) {
+                nextPos = i;
+            }
+        }
+        return nextPos >= 0 ? nextPos : (songs.isEmpty() ? -1 : songs.size() - 1);
     }
 
     private static boolean matches(Song s, String q) {
@@ -349,12 +457,15 @@ public class LocalMusicFragment extends Fragment
         Collections.sort(list, new Comparator<Song>() {
             @Override public int compare(Song a, Song b) {
                 switch (m) {
-                    case 1: return safe(a.artist).compareToIgnoreCase(safe(b.artist));
+                    case 1: return com.chumosplayer.util.SectionIndexer.compare(
+                            safe(a.artist), safe(b.artist));
                     case 2: return Long.compare(b.duration, a.duration);
                     case 3: return safe(b.title).compareToIgnoreCase(safe(a.title));
-                    case 4: return safe(a.album).compareToIgnoreCase(safe(b.album));
+                    case 4: return com.chumosplayer.util.SectionIndexer.compare(
+                            safe(a.album), safe(b.album));
                     case 5: return Long.compare(mtimeOf(b), mtimeOf(a));
-                    default: return safe(a.title).compareToIgnoreCase(safe(b.title));
+                    default: return com.chumosplayer.util.SectionIndexer.compare(
+                            safe(a.title), safe(b.title));
                 }
             }
         });
@@ -377,7 +488,8 @@ public class LocalMusicFragment extends Fragment
         boolean searching = !query.isEmpty();
         boolean inGroup = openGroup != null && !searching;
         boolean groupMode = !searching && !inGroup
-                && (mode == MODE_ARTIST || mode == MODE_ALBUM || mode == MODE_FOLDER);
+                && (mode == MODE_ARTIST || mode == MODE_ALBUM || mode == MODE_FOLDER
+                || mode == MODE_GENRE);
 
         groupBackBar.setVisibility(inGroup ? View.VISIBLE : View.GONE);
         if (inGroup) groupTitle.setText(openGroup.name);
@@ -555,9 +667,9 @@ public class LocalMusicFragment extends Fragment
         }
         new android.app.AlertDialog.Builder(requireContext())
                 .setTitle("删除 " + sel.size() + " 首歌曲")
-                .setMessage("将永久删除这些文件及其同名歌词 / 封面，并清理歌单、收藏、播放历史里的引用。"
-                        + "\n此操作不可恢复。")
-                .setPositiveButton("删除", (d, w) -> doDeleteBatch(sel))
+                .setMessage("将把这些文件及同名歌词 / 封面移入回收站，并清理歌单、收藏、播放历史里的引用。"
+                        + "\n之后可在 设置 → 本地音乐 → 恢复误删歌曲 中找回。")
+                .setPositiveButton("移入回收站", (d, w) -> doDeleteBatch(sel))
                 .setNegativeButton("取消", null)
                 .show();
     }
@@ -578,7 +690,7 @@ public class LocalMusicFragment extends Fragment
                 setSelecting(false);
                 reload();
                 Toast.makeText(requireContext(),
-                        "已删除 " + success + " / " + sel.size() + " 首",
+                        "已移入回收站 " + success + " / " + sel.size() + " 首",
                         Toast.LENGTH_SHORT).show();
             });
         }, "batch-delete").start();
@@ -587,7 +699,8 @@ public class LocalMusicFragment extends Fragment
     @Override
     public void onItemClick(Song song, int position) {
         int p = position < 0 ? 0 : position;
-        ((Callback) requireActivity()).onPlayQueue(new ArrayList<>(songs), p);
+        ((Callback) requireActivity()).onPlayQueue(new ArrayList<>(songs), p,
+                currentFollowScope());
     }
 
     @Override
@@ -636,10 +749,10 @@ public class LocalMusicFragment extends Fragment
         final File f = new File(song.path == null ? "" : song.path);
         new android.app.AlertDialog.Builder(requireContext())
                 .setTitle("删除歌曲")
-                .setMessage("将永久删除文件：\n" + f.getName()
-                        + "\n\n同时删除同名歌词与封面，并清理歌单 / 收藏 / 播放历史里的引用。"
-                        + "\n此操作不可恢复。")
-                .setPositiveButton("删除", (d, w) -> doDelete(song, f))
+                .setMessage("将把文件移入回收站：\n" + f.getName()
+                        + "\n\n同时移走同名歌词与封面，并清理歌单 / 收藏 / 播放历史里的引用。"
+                        + "\n之后可在 设置 → 本地音乐 → 恢复误删歌曲 中找回。")
+                .setPositiveButton("移入回收站", (d, w) -> doDelete(song, f))
                 .setNegativeButton("取消", null)
                 .show();
     }
@@ -656,7 +769,7 @@ public class LocalMusicFragment extends Fragment
                 if (!isAdded()) return;
                 reload();
                 Toast.makeText(requireContext(),
-                        success ? "已删除：" + base : "删除失败：文件不存在或没有写权限",
+                        success ? "已移入回收站：" + base : "删除失败：文件不存在或没有写权限",
                         success ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
             });
         }, "delete-song").start();
@@ -670,18 +783,8 @@ public class LocalMusicFragment extends Fragment
      */
     private static boolean deleteSongFiles(android.content.Context app, Song song) {
         com.chumosplayer.playback.PlayService.stopIfPlayingPath(song.path);
-        File f = new File(song.path == null ? "" : song.path);
-        String name = f.getName();
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        File dir = f.getParentFile();
-        if (dir != null) {
-            for (String ext : new String[]{".lrc", ".LRC", ".jpg", ".jpeg", ".png", ".webp"}) {
-                File side = new File(dir, base + ext);
-                if (side.exists()) side.delete();
-            }
-        }
-        if (song.id > 0) {
+        boolean moved = com.chumosplayer.util.TrashManager.moveToTrash(app, song);
+        if (moved && song.id > 0) {
             try {
                 app.getContentResolver().delete(
                         android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -689,12 +792,7 @@ public class LocalMusicFragment extends Fragment
                         new String[]{String.valueOf(song.id)});
             } catch (Exception ignore) { }
         }
-        try {
-            com.chumosplayer.util.PlaylistStore.removeFromAll(app, song);
-            com.chumosplayer.util.Favorites.remove(app, song);
-            com.chumosplayer.util.PlayHistory.remove(app, song);
-        } catch (Exception ignore) { }
-        return f.delete();
+        return moved;
     }
 
     /** 长按屏蔽：下载目录下的歌，屏蔽范围提到保存根目录 */
@@ -794,5 +892,9 @@ public class LocalMusicFragment extends Fragment
 
     public interface Callback {
         void onPlayQueue(List<Song> queue, int startIndex);
+        /** 带跟随范围（"*" 全部歌曲 / "folder:名字" 文件夹 / "" 不跟随），用于自动追加新扫描歌曲 */
+        default void onPlayQueue(List<Song> queue, int startIndex, String followScope) {
+            onPlayQueue(queue, startIndex);
+        }
     }
 }

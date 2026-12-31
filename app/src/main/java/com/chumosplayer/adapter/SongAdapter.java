@@ -127,7 +127,16 @@ public class SongAdapter extends RecyclerView.Adapter<SongAdapter.Holder> {
             for (Song f : Favorites.getAll(ctx)) keys.add(keyOf(f));
             favKeys = keys;
         }
-        h.tvTitle.setText(s.title);
+        String shownTitle = s.title;
+        // 显示文件名（APlayer 的 Show display name）：用文件名代替标签标题
+        if (!s.online && s.path != null
+                && com.chumosplayer.util.SettingsManager.isShowFileName(ctx)) {
+            java.io.File f = new java.io.File(s.path);
+            String nm = f.getName();
+            int dot = nm.lastIndexOf('.');
+            shownTitle = dot > 0 ? nm.substring(0, dot) : nm;
+        }
+        h.tvTitle.setText(shownTitle);
         h.tvSubtitle.setText(s.subtitle());
         CoverLoader.load(h.ivCover, s);
 

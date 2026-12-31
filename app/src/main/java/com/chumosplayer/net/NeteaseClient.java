@@ -117,7 +117,7 @@ public final class NeteaseClient {
             s.title = stripHtml(optStr(o, "name"));
             s.artist = joinArtists(o);
             s.album = albumOf(o);
-            s.pic = httpsUrl(picOf(o));
+            s.pic = thumbPic(httpsUrl(picOf(o)));
             s.duration = optLong(o, "dt");
             if (s.duration <= 0) s.duration = optLong(o, "duration");
             if (s.duration < 0) s.duration = 0;
@@ -352,6 +352,59 @@ public final class NeteaseClient {
             if (s.id <= 0) continue;
             String lrc = NeteaseLyricClient.fetch(s.id);
             if (lrc != null && !lrc.trim().isEmpty()) return lrc;
+            if (++tried >= 3) break;
+        }
+        return null;
+    }
+
+    /**
+     * 按「歌名 + 歌手」云端搜索并取翻译歌词（tlyric），供歌词翻译显示。
+     * 命中不了或无翻译返回 null。
+     */
+    public static String fetchTranslation(String rawTitle, String artist) throws IOException {
+        if (rawTitle == null || rawTitle.trim().isEmpty()) return null;
+        String title = rawTitle.trim();
+        String art = artist == null ? "" : artist.trim();
+        if (title.contains(" - ")) {
+            String[] parts = title.split(" - ", 2);
+            String maybeArtist = parts[0].trim();
+            String maybeTitle = parts[1].trim();
+            if (!maybeTitle.isEmpty()) {
+                if (art.isEmpty() || "未知歌手".equals(art) || "<unknown>".equals(art)) art = maybeArtist;
+                title = maybeTitle;
+            }
+        }
+        String[] keywords = {title, art.isEmpty() ? title : art + " " + title, rawTitle};
+        for (String kw : keywords) {
+            if (kw == null || kw.trim().isEmpty()) continue;
+            String tr = searchBestTranslation(kw.trim(), title, art);
+            if (tr != null) return tr;
+        }
+        return null;
+    }
+
+    private static String searchBestTranslation(String keyword, String title, String artist) {
+        List<Song> list;
+        try {
+            list = search(keyword, 1);
+        } catch (Exception e) {
+            return null;
+        }
+        if (list.isEmpty()) return null;
+        final String wantTitle = title;
+        final String wantArtist = artist;
+        List<Song> ranked = new ArrayList<>(list);
+        Collections.sort(ranked, new Comparator<Song>() {
+            @Override public int compare(Song a, Song b) {
+                return score(b, wantTitle, wantArtist) - score(a, wantTitle, wantArtist);
+            }
+        });
+        int tried = 0;
+        for (Song s : ranked) {
+            if (score(s, title, artist) < 40) break;
+            if (s.id <= 0) continue;
+            String tr = NeteaseLyricClient.fetchTranslation(s.id);
+            if (tr != null && !tr.trim().isEmpty()) return tr;
             if (++tried >= 3) break;
         }
         return null;
@@ -603,9 +656,74 @@ public final class NeteaseClient {
         if (u == null) return "";
         String s = u.trim();
         if (s.isEmpty()) return "";
-        if (s.startsWith("//")) return "https:" + s;
-        if (s.startsWith("http://")) return "https://" + s.substring("http://".length());
+        if (s.startsWith("//")) s = "https:" + s;
+        else if (s.startsWith("http://")) s = "https://" + s.substring("http://".length());
         return s;
+    }
+
+    /** 网易云封面图床缩略图：列表/播放页只需 ~500px，比原图（近 1MB）省流量也省电 */
+    private static String thumbPic(String url) {
+        if (url == null || url.isEmpty()) return url;
+        if (url.contains("music.126.net") && !url.contains("?") && !url.contains("&")
+                && (url.endsWith(".jpg") || url.endsWith(".jpeg") || url.endsWith(".png"))) {
+            return url + "?param=500y500";
+        }
+        return url;
+    }
+
+    private static long lastCoverSearchAt = 0L;
+
+    /** 封面搜索限速，快速滑动列表时避免触发网易云 405 限流 */
+    private static synchronized void throttleCoverSearch() {
+        long wait = lastCoverSearchAt + 400L - System.currentTimeMillis();
+        if (wait > 0) {
+            try {
+                Thread.sleep(wait);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        lastCoverSearchAt = System.currentTimeMillis();
+    }
+
+    /**
+     * 按「歌名 + 歌手」搜封面（移植自 APlayer 的 NetEaseCoverProvider 思路）：
+     * 不再无脑取第一条，而是按标题/歌手相似度挑最匹配的候选。
+     */
+    public static String searchCover(String rawTitle, String artist) {
+        if (rawTitle == null || rawTitle.trim().isEmpty()) return null;
+        String title = rawTitle.trim();
+        String art = artist == null ? "" : artist.trim();
+        if ("未知歌手".equals(art) || "<unknown>".equalsIgnoreCase(art)) art = "";
+        if (title.contains(" - ")) {
+            String[] parts = title.split(" - ", 2);
+            if (art.isEmpty() && !parts[0].trim().isEmpty()) art = parts[0].trim();
+            if (!parts[1].trim().isEmpty()) title = parts[1].trim();
+        }
+        String kw = art.isEmpty() ? title : art + " " + title;
+        throttleCoverSearch();
+        List<Song> list;
+        try {
+            list = search(kw, 1);
+        } catch (Exception e) {
+            return null;
+        }
+        Song best = null;
+        int bestScore = -1;
+        String lowerArt = art.toLowerCase(Locale.ROOT);
+        for (Song s : list) {
+            if (s == null || s.pic == null || s.pic.isEmpty()) continue;
+            int sc = similarity(title, s.title);
+            if (!lowerArt.isEmpty() && s.artist != null
+                    && s.artist.toLowerCase(Locale.ROOT).contains(lowerArt)) {
+                sc += 50;
+            }
+            if (sc > bestScore) {
+                bestScore = sc;
+                best = s;
+            }
+        }
+        return (best != null && bestScore >= 40) ? best.pic : null;
     }
 
     /** 去掉搜索结果里的高亮标签、还原 HTML 实体 */

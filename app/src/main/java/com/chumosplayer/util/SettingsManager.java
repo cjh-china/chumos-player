@@ -50,13 +50,168 @@ public final class SettingsManager {
     private static final String KEY_SHAKE_LEVEL = "shake_level";
     private static final String KEY_PAUSE_UNPLUG = "pause_on_unplug";
     private static final String KEY_LYRIC_OFFSET = "lyric_offset_ms";
+    /** 车载蓝牙歌词：连上蓝牙音频设备时把当前歌词行写进媒体会话元数据 */
+    private static final String KEY_BT_LYRIC = "bluetooth_lyric";
 
     // v2.2：文本转音频的语音参数（0.5 ~ 2.0）
     private static final String KEY_TTS_RATE = "tts_rate";
     private static final String KEY_TTS_PITCH = "tts_pitch";
 
     /** 首页「本地音乐」的分类 key，顺序即标签顺序 */
-    public static final String[] TAB_KEYS = {"song", "artist", "album", "folder", "recent"};
+    public static final String[] TAB_KEYS = {"song", "artist", "album", "folder", "recent", "genre"};
+
+    // ---- APlayer 完整功能移植：播放 / 显示 / 歌词 / 曲库 ----
+    private static final String KEY_IGNORE_FOCUS = "ignore_audio_focus";
+    private static final String KEY_REMEMBER_POS = "remember_position";
+    private static final String KEY_AUTO_PLAY = "auto_play_mode";
+    private static final String KEY_SKIP_INTRO_OUTRO = "skip_intro_outro";
+    private static final String KEY_SKIP_INTRO_SEC = "skip_intro_sec";
+    private static final String KEY_SKIP_OUTRO_SEC = "skip_outro_sec";
+    private static final String KEY_RG_MODE = "replaygain_mode";     // 0 关 1 单曲 2 专辑
+    private static final String KEY_RG_PREAMP = "replaygain_preamp"; // dB
+    private static final String KEY_RG_PEAK = "replaygain_peak";     // 峰值保护
+    private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
+    private static final String KEY_FONT_SCALE = "ui_font_scale";     // 0..3
+    private static final String KEY_LYRIC_TRANS = "lyric_translation";
+    private static final String KEY_SCAN_MIN_SEC = "scan_min_duration_sec";
+    private static final String KEY_SHOW_FILE_NAME = "show_file_name";
+
+    /** 自动播放：关闭 / 插入耳机 / 启动应用 */
+    public static final int AUTO_PLAY_NONE = 0;
+    public static final int AUTO_PLAY_HEADSET = 1;
+    public static final int AUTO_PLAY_APP_OPEN = 2;
+
+    /** ReplayGain 模式：关闭 / 单曲增益 / 专辑增益 */
+    public static final int RG_OFF = 0;
+    public static final int RG_TRACK = 1;
+    public static final int RG_ALBUM = 2;
+
+    /** 界面字号档位对应的缩放倍数 */
+    public static final float[] FONT_SCALES = {0.85f, 1.0f, 1.15f, 1.3f};
+
+    /** 忽略音频焦点：其他应用播放声音时不暂停 */
+    public static boolean isIgnoreAudioFocus(Context c) {
+        return sp(c).getBoolean(KEY_IGNORE_FOCUS, false);
+    }
+
+    public static void setIgnoreAudioFocus(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_IGNORE_FOCUS, on).apply();
+    }
+
+    /** 断点续播：退出后下次启动恢复上次队列与进度 */
+    public static boolean isRememberPosition(Context c) {
+        return sp(c).getBoolean(KEY_REMEMBER_POS, true);
+    }
+
+    public static void setRememberPosition(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_REMEMBER_POS, on).apply();
+    }
+
+    public static int getAutoPlay(Context c) {
+        return sp(c).getInt(KEY_AUTO_PLAY, AUTO_PLAY_NONE);
+    }
+
+    public static void setAutoPlay(Context c, int mode) {
+        sp(c).edit().putInt(KEY_AUTO_PLAY, Math.max(0, Math.min(2, mode))).apply();
+    }
+
+    /** 跳过片头片尾总开关 */
+    public static boolean isSkipIntroOutro(Context c) {
+        return sp(c).getBoolean(KEY_SKIP_INTRO_OUTRO, false);
+    }
+
+    public static void setSkipIntroOutro(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_SKIP_INTRO_OUTRO, on).apply();
+    }
+
+    public static int getSkipIntroSec(Context c) {
+        return sp(c).getInt(KEY_SKIP_INTRO_SEC, 5);
+    }
+
+    public static void setSkipIntroSec(Context c, int sec) {
+        sp(c).edit().putInt(KEY_SKIP_INTRO_SEC, Math.max(0, Math.min(60, sec))).apply();
+    }
+
+    public static int getSkipOutroSec(Context c) {
+        return sp(c).getInt(KEY_SKIP_OUTRO_SEC, 5);
+    }
+
+    public static void setSkipOutroSec(Context c, int sec) {
+        sp(c).edit().putInt(KEY_SKIP_OUTRO_SEC, Math.max(0, Math.min(60, sec))).apply();
+    }
+
+    public static int getReplayGainMode(Context c) {
+        return sp(c).getInt(KEY_RG_MODE, RG_OFF);
+    }
+
+    public static void setReplayGainMode(Context c, int mode) {
+        sp(c).edit().putInt(KEY_RG_MODE, Math.max(0, Math.min(2, mode))).apply();
+    }
+
+    public static int getReplayGainPreamp(Context c) {
+        return sp(c).getInt(KEY_RG_PREAMP, 0);
+    }
+
+    public static void setReplayGainPreamp(Context c, int db) {
+        sp(c).edit().putInt(KEY_RG_PREAMP, Math.max(-15, Math.min(15, db))).apply();
+    }
+
+    public static boolean isReplayGainPeakProtection(Context c) {
+        return sp(c).getBoolean(KEY_RG_PEAK, true);
+    }
+
+    public static void setReplayGainPeakProtection(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_RG_PEAK, on).apply();
+    }
+
+    /** 播放页保持屏幕常亮 */
+    public static boolean isKeepScreenOn(Context c) {
+        return sp(c).getBoolean(KEY_KEEP_SCREEN_ON, true);
+    }
+
+    public static void setKeepScreenOn(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_KEEP_SCREEN_ON, on).apply();
+    }
+
+    /** 界面字号档位 0..3 */
+    public static int getFontScaleIndex(Context c) {
+        return Math.max(0, Math.min(FONT_SCALES.length - 1, sp(c).getInt(KEY_FONT_SCALE, 1)));
+    }
+
+    public static void setFontScaleIndex(Context c, int idx) {
+        sp(c).edit().putInt(KEY_FONT_SCALE, Math.max(0, Math.min(FONT_SCALES.length - 1, idx))).apply();
+    }
+
+    public static float getFontScale(Context c) {
+        return FONT_SCALES[getFontScaleIndex(c)];
+    }
+
+    /** 歌词翻译开关 */
+    public static boolean isLyricTranslation(Context c) {
+        return sp(c).getBoolean(KEY_LYRIC_TRANS, false);
+    }
+
+    public static void setLyricTranslation(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_LYRIC_TRANS, on).apply();
+    }
+
+    /** 曲库过滤：短于该秒数的音频不收录（0 = 不过滤） */
+    public static int getScanMinDurationSec(Context c) {
+        return Math.max(0, sp(c).getInt(KEY_SCAN_MIN_SEC, 30));
+    }
+
+    public static void setScanMinDurationSec(Context c, int sec) {
+        sp(c).edit().putInt(KEY_SCAN_MIN_SEC, Math.max(0, Math.min(300, sec))).apply();
+    }
+
+    /** 列表里显示文件名而不是标签标题 */
+    public static boolean isShowFileName(Context c) {
+        return sp(c).getBoolean(KEY_SHOW_FILE_NAME, false);
+    }
+
+    public static void setShowFileName(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_SHOW_FILE_NAME, on).apply();
+    }
 
     /** 问候语"不弹出"的哨兵值 */
     public static final int GREETING_NEVER = -1;
@@ -247,8 +402,23 @@ public final class SettingsManager {
 
     // ---- SMB 远程音乐 ----
 
+    /** 主机名规范化：允许用户直接粘贴 smb://host/，统一存成不带协议头的主机名 */
+    private static String normalizeSmbHost(String host) {
+        String h = host == null ? "" : host.trim();
+        while (h.regionMatches(true, 0, "smb://", 0, 6)) h = h.substring(6).trim();
+        while (h.endsWith("/")) h = h.substring(0, h.length() - 1).trim();
+        return h;
+    }
+
+    private static String stripSlashes(String s) {
+        String v = s == null ? "" : s.trim();
+        while (v.startsWith("/") || v.startsWith("\\")) v = v.substring(1);
+        while (v.endsWith("/") || v.endsWith("\\")) v = v.substring(0, v.length() - 1);
+        return v;
+    }
+
     public static String getSmbHost(Context c) {
-        return str(c, KEY_SMB_HOST);
+        return normalizeSmbHost(str(c, KEY_SMB_HOST));
     }
 
     public static int getSmbPort(Context c) {
@@ -280,10 +450,10 @@ public final class SettingsManager {
     public static void setSmb(Context c, String host, int port, String share,
                               String root, String user, String pass) {
         sp(c).edit()
-                .putString(KEY_SMB_HOST, host == null ? "" : host.trim())
+                .putString(KEY_SMB_HOST, normalizeSmbHost(host))
                 .putInt(KEY_SMB_PORT, port > 0 ? port : 445)
-                .putString(KEY_SMB_SHARE, share == null ? "" : share.trim())
-                .putString(KEY_SMB_ROOT, root == null ? "" : root.trim())
+                .putString(KEY_SMB_SHARE, stripSlashes(share))
+                .putString(KEY_SMB_ROOT, stripSlashes(root))
                 .putString(KEY_SMB_USER, user == null ? "" : user.trim())
                 .putString(KEY_SMB_PASS, pass == null ? "" : pass)
                 .apply();
@@ -318,6 +488,17 @@ public final class SettingsManager {
         if (a == null) return;
         try {
             a.setTheme(themeRes(a));
+        } catch (Exception ignore) { }
+        // 界面字体缩放（APlayer 的 UI font scale）：只影响本 Activity，不改变系统设置
+        try {
+            float scale = getFontScale(a);
+            android.content.res.Resources res = a.getResources();
+            android.content.res.Configuration cfg =
+                    new android.content.res.Configuration(res.getConfiguration());
+            if (Math.abs(cfg.fontScale - scale) > 0.001f) {
+                cfg.fontScale = scale;
+                res.updateConfiguration(cfg, res.getDisplayMetrics());
+            }
         } catch (Exception ignore) { }
     }
 
@@ -361,11 +542,24 @@ public final class SettingsManager {
     // ---- 播放速度 ----
 
     public static float getSpeed(Context c) {
-        return sp(c).getFloat(KEY_SPEED, 1.0f);
+        // 迁移/脏数据兜底：只接受 0.5x ~ 2.0x，否则回到 1.0x（对应 APlayer 重启后倍速恢复修复）
+        float v = sp(c).getFloat(KEY_SPEED, 1.0f);
+        if (Float.isNaN(v) || v < 0.5f || v > 2.0f) return 1.0f;
+        return v;
     }
 
     public static void setSpeed(Context c, float speed) {
+        if (Float.isNaN(speed) || speed < 0.5f || speed > 2.0f) speed = 1.0f;
         sp(c).edit().putFloat(KEY_SPEED, speed).apply();
+    }
+
+    /** 车载蓝牙歌词开关（默认关闭） */
+    public static boolean isBluetoothLyricEnabled(Context c) {
+        return sp(c).getBoolean(KEY_BT_LYRIC, false);
+    }
+
+    public static void setBluetoothLyricEnabled(Context c, boolean on) {
+        sp(c).edit().putBoolean(KEY_BT_LYRIC, on).apply();
     }
 
     // ---- 标签编辑器（jaudiotagger）----

@@ -43,8 +43,18 @@ public final class LrcFetcher {
         }, "lrc-fetch").start();
     }
 
-    /** 同步抓取：按用户选择的音源优先，失败自动落到备选音源 */
+    /** 同步抓取：按用户选择的音源优先，失败自动落到备选音源；成功后顺手存一份到 Downloads */
     public static String fetchBlocking(Context ctx, Song song) {
+        String l = fetchBlockingInner(ctx, song);
+        if (valid(l) && ctx != null) {
+            try {
+                LyricsStorage.saveIfNeeded(ctx, song, l);
+            } catch (Exception ignore) { }
+        }
+        return l;
+    }
+
+    private static String fetchBlockingInner(Context ctx, Song song) {
         if (song == null) return null;
         boolean kugouFirst = ctx != null
                 && SettingsManager.getLyricSource(ctx) == SettingsManager.LYRIC_SRC_KUGOU;
@@ -63,6 +73,24 @@ public final class LrcFetcher {
     }
 
     // ---- 各音源实现（全部 try/catch，失败即返回 null 交给下一个）----
+
+    /**
+     * 取歌词翻译（APlayer 的歌词翻译）：网易云 tlyric，按歌曲 id 或搜索匹配。
+     * 仅作展示层补充，不写入本地 .lrc，失败返回 null。
+     */
+    public static String fetchTranslationBlocking(Song song) {
+        if (song == null) return null;
+        try {
+            if (NeteaseClient.isNeteaseSong(song)) {
+                String tr = NeteaseLyricClient.fetchTranslation(song.id);
+                if (valid(tr)) return tr;
+            }
+            String tr = NeteaseClient.fetchTranslation(song.title, song.artist);
+            return valid(tr) ? tr : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /** 网易云：线上歌曲直接按 id 走 lyric 接口；其余用 cloudsearch 搜歌匹配后取歌词 */
     private static String tryNetease(Song s) {

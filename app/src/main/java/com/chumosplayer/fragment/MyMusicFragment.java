@@ -341,7 +341,6 @@ public class MyMusicFragment extends Fragment {
         final android.content.Context app = requireContext().getApplicationContext();
         new Thread(() -> {
             List<Song> all = MusicLoader.loadLocal(app);
-            if (shuffle) Collections.shuffle(all);
             final List<Song> result = all;
             if (!isAdded()) return;
             requireActivity().runOnUiThread(() -> {
@@ -354,7 +353,12 @@ public class MyMusicFragment extends Fragment {
                     Toast.makeText(requireContext(), "播放服务还没就绪", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                PlayService.playQueueGlobal(result, 0);
+                if (shuffle) {
+                    // 随机播放全部：切到随机模式并从随机一首开始，一轮内不重复
+                    PlayService.playQueueShuffleGlobal(result, "*");
+                } else {
+                    PlayService.playQueueGlobal(result, 0, "*");
+                }
                 startActivity(new Intent(requireContext(), NowPlayingActivity.class));
             });
         }, "play-all").start();

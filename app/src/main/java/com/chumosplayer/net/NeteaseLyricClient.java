@@ -22,6 +22,15 @@ public final class NeteaseLyricClient {
 
     /** 按网易云歌曲 id 取歌词；没有歌词返回 null */
     public static String fetch(long songId) {
+        return fetchLrcField(songId, "lrc", "lyric");
+    }
+
+    /** 按网易云歌曲 id 取翻译歌词（tlyric）；没有翻译返回 null */
+    public static String fetchTranslation(long songId) {
+        return fetchLrcField(songId, "tlyric", "lyric");
+    }
+
+    private static String fetchLrcField(long songId, String field, String textKey) {
         if (songId <= 0) return null;
         try {
             String url = "https://music.163.com/api/song/lyric?id=" + songId
@@ -45,10 +54,10 @@ public final class NeteaseLyricClient {
             conn.disconnect();
 
             JsonObject root = JsonParser.parseString(bos.toString("UTF-8")).getAsJsonObject();
-            if (root == null || !root.has("lrc") || root.get("lrc").isJsonNull()) return null;
-            JsonObject lrc = root.getAsJsonObject("lrc");
-            if (lrc == null || !lrc.has("lyric") || lrc.get("lyric").isJsonNull()) return null;
-            String text = lrc.get("lyric").getAsString();
+            if (root == null || !root.has(field) || root.get(field).isJsonNull()) return null;
+            JsonObject obj = root.getAsJsonObject(field);
+            if (obj == null || !obj.has(textKey) || obj.get(textKey).isJsonNull()) return null;
+            String text = obj.get(textKey).getAsString();
             return (text == null || text.trim().isEmpty()) ? null : text;
         } catch (Exception e) {
             return null;

@@ -81,12 +81,11 @@
                 android:layout_marginEnd="@dimen/space_1"
                 android:orientation="vertical">
 
-                <TextView
+                <com.chumosplayer.widget.MarqueeTextView
                     android:id="@+id/tv_mini_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:singleLine="true"
-                    android:ellipsize="end"
                     android:textSize="14sp"
                     android:textStyle="bold"
                     android:textColor="@color/text_primary" />

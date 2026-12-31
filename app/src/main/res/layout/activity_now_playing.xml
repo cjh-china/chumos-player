@@ -29,12 +29,11 @@
             android:layout_marginStart="@dimen/space_1"
             android:orientation="vertical">
 
-            <TextView
+            <com.chumosplayer.widget.MarqueeTextView
                 android:id="@+id/tv_np_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:singleLine="true"
-                android:ellipsize="end"
                 android:textSize="17sp"
                 android:textStyle="bold"
                 android:textColor="@color/text_primary" />

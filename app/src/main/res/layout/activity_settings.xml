@@ -55,6 +55,15 @@
                     style="@style/SettingsItemValue" />
             </LinearLayout>
 
+            <LinearLayout
+                android:id="@+id/row_font_scale"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="界面字体大小" />
+                <TextView
+                    android:id="@+id/tv_font_scale_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
             <TextView style="@style/SettingsHeader" android:text="首页" />
 
             <LinearLayout
@@ -85,6 +94,15 @@
                 <TextView style="@style/SettingsItemTitle" android:text="在线歌词音源" />
                 <TextView
                     android:id="@+id/tv_lyric_src_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_lyric_translation"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="歌词翻译" />
+                <TextView
+                    android:id="@+id/tv_lyric_translation_value"
                     style="@style/SettingsItemValue" />
             </LinearLayout>
 
@@ -144,6 +162,60 @@
                     style="@style/SettingsItemValue" />
             </LinearLayout>
 
+            <LinearLayout
+                android:id="@+id/row_focus"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="忽略音频焦点" />
+                <TextView
+                    android:id="@+id/tv_focus_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_breakpoint"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="断点续播" />
+                <TextView
+                    android:id="@+id/tv_breakpoint_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_autoplay"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="自动播放" />
+                <TextView
+                    android:id="@+id/tv_autoplay_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_skip"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="跳过片头片尾" />
+                <TextView
+                    android:id="@+id/tv_skip_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_rg"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="ReplayGain 音量平衡" />
+                <TextView
+                    android:id="@+id/tv_rg_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_keep_screen"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="播放页保持常亮" />
+                <TextView
+                    android:id="@+id/tv_keep_screen_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
             <TextView style="@style/SettingsHeader" android:text="@string/settings_play_habits" />
 
             <LinearLayout
@@ -161,6 +233,15 @@
                 <TextView style="@style/SettingsItemTitle" android:text="@string/settings_unplug" />
                 <TextView
                     android:id="@+id/tv_unplug_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_bt_lyric"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="车载蓝牙歌词" />
+                <TextView
+                    android:id="@+id/tv_bt_lyric_value"
                     style="@style/SettingsItemValue" />
             </LinearLayout>
 
@@ -216,6 +297,33 @@
                 <TextView style="@style/SettingsItemTitle" android:text="已添加的目录" />
                 <TextView
                     android:id="@+id/tv_scan_list_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_scan_filter"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="过滤短音频" />
+                <TextView
+                    android:id="@+id/tv_scan_filter_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_show_filename"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="列表显示文件名" />
+                <TextView
+                    android:id="@+id/tv_show_filename_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_restore_deleted"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="恢复误删歌曲" />
+                <TextView
+                    android:id="@+id/tv_restore_deleted_value"
                     style="@style/SettingsItemValue" />
             </LinearLayout>
 
@@ -280,6 +388,15 @@
                 style="@style/SettingsRow">
                 <TextView style="@style/SettingsItemTitle" android:text="恢复设置" />
                 <TextView style="@style/SettingsItemValue" android:text="从文件导入" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_clear_cache"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="清除缓存" />
+                <TextView
+                    android:id="@+id/tv_clear_cache_value"
+                    style="@style/SettingsItemValue" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

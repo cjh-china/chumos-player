@@ -39,8 +39,10 @@ public class MusicLoader {
                 MediaStore.Audio.Media.DATA,
                 MediaStore.Audio.Media.DURATION
         };
+        int minSec = SettingsManager.getScanMinDurationSec(ctx);
+        long minMs = Math.max(0, minSec) * 1000L;
         String sel = MediaStore.Audio.Media.IS_MUSIC + "!=0 AND "
-                + MediaStore.Audio.Media.DURATION + ">=30000"; // 过滤短音效
+                + MediaStore.Audio.Media.DURATION + ">=" + minMs;
         if (extraSel != null) sel += " AND " + extraSel;
         Cursor c = null;
         try {
@@ -86,11 +88,11 @@ public class MusicLoader {
             if (s.path != null) seen.add(canonical(s.path));
         }
         for (String d : dirs) {
-            collectAudio(new java.io.File(d), list, seen, blocked, 0);
+            collectAudio(ctx, new java.io.File(d), list, seen, blocked, 0);
         }
     }
 
-    private static void collectAudio(java.io.File dir, List<Song> out,
+    private static void collectAudio(Context ctx, java.io.File dir, List<Song> out,
                                      java.util.Set<String> seen,
                                      java.util.Set<String> blocked, int depth) {
         if (dir == null || !dir.isDirectory() || depth > 6) return;
@@ -98,11 +100,11 @@ public class MusicLoader {
         if (files == null) return;
         for (java.io.File f : files) {
             if (f.isDirectory()) {
-                collectAudio(f, out, seen, blocked, depth + 1);
+                collectAudio(ctx, f, out, seen, blocked, depth + 1);
                 continue;
             }
             if (!isAudioName(f.getName())) continue;
-            if (f.length() < 100L * 1024) continue;   // 太小的多半不是歌
+            if (SettingsManager.getScanMinDurationSec(ctx) > 0 && f.length() < 100L * 1024) continue;   // 太小的多半不是歌
             String p = canonical(f.getAbsolutePath());
             if (seen.contains(p) || isUnderAny(p, blocked)) continue;
             seen.add(p);
@@ -152,10 +154,181 @@ public class MusicLoader {
         return false;
     }
 
+    /**
+     * 按流派分组（APlayer 的 Genre 分类）：先枚举曲库里的 Genre，
+     * 再查询每个 Genre 的成员歌曲，与传入的全量歌曲按 id 对应。
+     * 没有流派归属的歌统一归到「未知流派」。调用方应在子线程执行。
+     */
+    public static java.util.Map<String, List<Song>> loadGenres(Context ctx, List<Song> all) {
+        java.util.Map<String, List<Song>> out = new java.util.LinkedHashMap<>();
+        if (ctx == null) return out;
+        java.util.Map<Long, Song> byId = new java.util.HashMap<>();
+        if (all != null) for (Song s : all) if (s != null && s.id > 0) byId.put(s.id, s);
+        java.util.Set<Long> matched = new java.util.HashSet<>();
+        Cursor gc = null;
+        try {
+            gc = ctx.getContentResolver().query(
+                    MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Audio.Genres._ID, MediaStore.Audio.Genres.NAME},
+                    null, null, MediaStore.Audio.Genres.NAME + " ASC");
+            if (gc != null) {
+                while (gc.moveToNext()) {
+                    long gid = gc.getLong(0);
+                    String gname = gc.getString(1);
+                    if (gname == null || gname.trim().isEmpty()) gname = "未知流派";
+                    // 跳过明显系统生成的音频标签
+                    if ("Unknown".equalsIgnoreCase(gname.trim())) gname = "未知流派";
+                    android.net.Uri members = android.content.ContentUris.withAppendedId(
+                            MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI, gid)
+                            .buildUpon()
+                            .appendPath(MediaStore.Audio.Genres.Members.CONTENT_DIRECTORY)
+                            .build();
+                    Cursor mc = null;
+                    try {
+                        mc = ctx.getContentResolver().query(members,
+                                new String[]{MediaStore.Audio.Media._ID}, null, null, null);
+                        if (mc != null) {
+                            while (mc.moveToNext()) {
+                                long mid = mc.getLong(0);
+                                Song s = byId.get(mid);
+                                if (s == null) continue;
+                                matched.add(mid);
+                                List<Song> list = out.get(gname);
+                                if (list == null) {
+                                    list = new ArrayList<>();
+                                    out.put(gname, list);
+                                }
+                                if (!list.contains(s)) list.add(s);
+                            }
+                        }
+                    } catch (Exception ignore) {
+                    } finally {
+                        if (mc != null) mc.close();
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+        } finally {
+            if (gc != null) gc.close();
+        }
+        // 没打流派标签的歌
+        List<Song> unknown = new ArrayList<>();
+        if (all != null) {
+            for (Song s : all) {
+                if (s != null && s.id > 0 && !matched.contains(s.id)) unknown.add(s);
+            }
+        }
+        if (!unknown.isEmpty()) {
+            List<Song> merge = out.get("未知流派");
+            if (merge == null) out.put("未知流派", unknown);
+            else merge.addAll(unknown);
+        }
+        return out;
+    }
+
     /** 本地歌曲封面 URI */
     public static Uri albumArtUri(long songId) {
         return ContentUris.withAppendedId(
                 Uri.parse("content://media/external/audio/albumart"), songId);
+    }
+
+    // ---- 外部打开音频：按 ID / 路径精确查询，绕过「时长 >= 30 秒 / IS_MUSIC」的曲库过滤 ----
+    // （对应 APlayer 修复：从外部打开短音频或非音乐文件时，不能被媒体库大小过滤挡掉）
+
+    private static final String[] RAW_PROJ = {
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.DURATION
+    };
+
+    /** 按 MediaStore ID 查单曲，不做曲库过滤 */
+    public static Song loadByMediaStoreId(Context ctx, long id) {
+        if (ctx == null || id <= 0) return null;
+        return querySingleRaw(ctx, MediaStore.Audio.Media._ID + "=?",
+                new String[]{String.valueOf(id)});
+    }
+
+    /** 按绝对路径查单曲，不做曲库过滤；媒体库还没收录时直接按文件构造 */
+    public static Song loadByPath(Context ctx, String path) {
+        if (path == null || path.trim().isEmpty()) return null;
+        String p = path.trim();
+        if (ctx != null) {
+            Song s = querySingleRaw(ctx, MediaStore.Audio.Media.DATA + "=?",
+                    new String[]{p});
+            if (s != null) return s;
+        }
+        return fromFile(new java.io.File(p));
+    }
+
+    /** 按文件名（DISPLAY_NAME）查单曲，不做曲库过滤 */
+    public static Song loadByDisplayName(Context ctx, String name) {
+        if (ctx == null || name == null || name.trim().isEmpty()) return null;
+        return querySingleRaw(ctx, MediaStore.Audio.Media.DISPLAY_NAME + "=?",
+                new String[]{name.trim()});
+    }
+
+    private static Song querySingleRaw(Context ctx, String sel, String[] args) {
+        Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    RAW_PROJ, sel, args, null);
+            if (c != null && c.moveToFirst()) {
+                Song s = new Song();
+                s.id = c.getLong(0);
+                s.title = c.getString(1);
+                s.artist = c.getString(2);
+                s.album = c.getString(3);
+                s.path = c.getString(4);
+                s.duration = c.getLong(5);
+                s.online = false;
+                if (s.path != null && new java.io.File(s.path).exists()) {
+                    if (s.title == null) s.title = stripExt(new java.io.File(s.path).getName());
+                    return s;
+                }
+            }
+        } catch (Exception ignore) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
+    }
+
+    /** 直接按文件构造本地歌曲（内嵌标题/歌手/时长尽力读取） */
+    public static Song fromFile(java.io.File f) {
+        if (f == null || !f.exists() || !f.isFile() || !isAudioName(f.getName())) return null;
+        Song s = new Song();
+        s.path = f.getAbsolutePath();
+        s.title = stripExt(f.getName());
+        s.artist = "未知歌手";
+        s.album = "";
+        s.duration = 0;
+        s.online = false;
+        try {
+            android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(s.path);
+                String t = mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_TITLE);
+                String a = mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                String al = mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM);
+                String d = mmr.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (t != null && !t.trim().isEmpty()) s.title = t.trim();
+                if (a != null && !a.trim().isEmpty()) s.artist = a.trim();
+                if (al != null && !al.trim().isEmpty()) s.album = al.trim();
+                if (d != null) {
+                    try { s.duration = Long.parseLong(d.trim()); } catch (Exception ignore) { }
+                }
+            } finally {
+                try { mmr.release(); } catch (Exception ignore) { }
+            }
+        } catch (Exception ignore) { }
+        return s;
     }
 
     /** 触发媒体库扫描手动目录下的音频（异步），让它们带上时长与封面 */

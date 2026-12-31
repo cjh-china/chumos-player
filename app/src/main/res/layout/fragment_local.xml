@@ -93,6 +93,7 @@
             <TextView android:id="@+id/tab_album" style="@style/ChipTab" android:layout_marginStart="@dimen/space_2" android:text="专辑" />
             <TextView android:id="@+id/tab_folder" style="@style/ChipTab" android:layout_marginStart="@dimen/space_2" android:text="文件夹" />
             <TextView android:id="@+id/tab_recent" style="@style/ChipTab" android:layout_marginStart="@dimen/space_2" android:text="最近" />
+            <TextView android:id="@+id/tab_genre" style="@style/ChipTab" android:layout_marginStart="@dimen/space_2" android:text="流派" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -170,6 +171,15 @@
             android:visibility="gone" />
 
         <include layout="@layout/view_empty_state" />
+
+        <com.chumosplayer.widget.SectionIndexBar
+            android:id="@+id/section_index"
+            android:layout_width="28dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone" />
     </FrameLayout>
 
     <!-- 多选操作栏：只在该模式下出现，把批量动作集中在一个拇指可达的区域（底部热区） -->

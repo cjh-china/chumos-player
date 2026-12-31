@@ -77,6 +77,20 @@ public final class SongActions {
         add(items, actions, ctx.getString(R.string.action_song_info),
                 () -> showInfo(ctx, song));
 
+        if (!song.online && song.path != null && !song.path.isEmpty()) {
+            add(items, actions, "设置自定义封面", () -> {
+                try {
+                    android.content.Intent i = new android.content.Intent(ctx,
+                            com.chumosplayer.CoverPickActivity.class);
+                    i.putExtra("path", song.path);
+                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(i);
+                } catch (Exception e) {
+                    toast(ctx, "无法打开图片选择器");
+                }
+            });
+        }
+
         if (local) {
             add(items, actions, ctx.getString(R.string.action_delete),
                     () -> callback.deleteSong(song));

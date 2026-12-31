@@ -36,6 +36,8 @@ public class MainActivity extends AppCompatActivity implements
 
     private PlayService playService;
     private boolean bound = false;
+    /** 每次进程启动只自动播放一次（APlayer 自动播放：启动应用） */
+    private static boolean autoPlayDone = false;
 
     private ViewPager viewPager;
     private BottomNavigationView bottomNav;
@@ -99,7 +101,19 @@ public class MainActivity extends AppCompatActivity implements
             startProgressTask();
             tryPlayPendingHistory();
             tryPlayPendingTts();
+            tryPlayPendingAudio();
             onPlayingChanged(playService.currentSong(), playService.isPlaying());
+            // 自动播放：启动应用（仅正常从桌面打开时，每次进程一次）
+            if (!autoPlayDone && !playService.isPlaying() && playService.currentSong() != null
+                    && com.chumosplayer.util.SettingsManager.getAutoPlay(MainActivity.this)
+                    == com.chumosplayer.util.SettingsManager.AUTO_PLAY_APP_OPEN) {
+                Intent cur = getIntent();
+                String act = cur == null ? null : cur.getAction();
+                if (act == null || Intent.ACTION_MAIN.equals(act)) {
+                    autoPlayDone = true;
+                    playService.togglePlay();
+                }
+            }
         }
 
         @Override
@@ -149,7 +163,21 @@ public class MainActivity extends AppCompatActivity implements
         ensureAllFilesAccess();
         askNotificationPermission();
         handleHistoryPlay(getIntent());
+        handleOpenAudio(getIntent());
         tipHandler.postDelayed(tipRunnable, TIP_FIRST_DELAY_MS);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // 只在界面可见时跑迷你条进度刷新，退到后台不再每 500ms 唤醒主线程（省电）
+        if (bound) startProgressTask();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        progressHandler.removeCallbacks(progressRunnable);
     }
 
     private void initMiniPlayer() {
@@ -241,8 +269,17 @@ public class MainActivity extends AppCompatActivity implements
 
     @Override
     public void onPlayQueue(List<Song> queue, int startIndex) {
-        if (playService != null) playService.setQueue(queue, startIndex);
-        else Toast.makeText(this, "播放服务未就绪", Toast.LENGTH_SHORT).show();
+        onPlayQueue(queue, startIndex, "");
+    }
+
+    @Override
+    public void onPlayQueue(List<Song> queue, int startIndex, String followScope) {
+        if (playService != null) {
+            playService.setFollowScope(followScope);
+            playService.setQueue(queue, startIndex);
+        } else {
+            Toast.makeText(this, "播放服务未就绪", Toast.LENGTH_SHORT).show();
+        }
     }
 
     // ---- PlayService.Listener ----
@@ -312,8 +349,122 @@ public class MainActivity extends AppCompatActivity implements
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
         handleHistoryPlay(intent);
         tryPlayPendingTts();
+        handleOpenAudio(intent);
+    }
+
+    // ---- 外部「打开音频」（ACTION_VIEW）----
+    private android.net.Uri pendingOpenAudio;
+
+    private void handleOpenAudio(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        android.net.Uri data = intent.getData();
+        if (data == null) return;
+        pendingOpenAudio = data;
+        tryPlayPendingAudio();
+    }
+
+    private void tryPlayPendingAudio() {
+        if (pendingOpenAudio == null || playService == null) return;
+        final android.net.Uri uri = pendingOpenAudio;
+        pendingOpenAudio = null;
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            final Song song = resolveAudioUri(app, uri);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (song == null) {
+                    Toast.makeText(this, "无法打开该音频文件", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (playService == null) {
+                    Toast.makeText(this, "播放服务未就绪", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                playService.setFollowScope("");
+                java.util.List<Song> q = new java.util.ArrayList<>();
+                q.add(song);
+                playService.setQueue(q, 0);
+                startActivity(new Intent(this, NowPlayingActivity.class));
+            });
+        }, "open-audio").start();
+    }
+
+    /**
+     * 把外部 Uri 解析成本地歌曲：按 ID / 路径 / 文件名直接查 MediaStore，
+     * 不套用曲库「时长 >= 30 秒、IS_MUSIC」过滤，短音频/录音也能播。
+     */
+    private static Song resolveAudioUri(Context ctx, android.net.Uri uri) {
+        try {
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme();
+            if ("content".equals(scheme)) {
+                java.util.List<String> segs = uri.getPathSegments();
+                if (segs != null && segs.size() >= 3 && "media".equals(segs.get(0))) {
+                    try {
+                        long id = Long.parseLong(uri.getLastPathSegment());
+                        Song s = com.chumosplayer.util.MusicLoader.loadByMediaStoreId(ctx, id);
+                        if (s != null) return s;
+                    } catch (Exception ignore) { }
+                }
+                if ("com.android.externalstorage.documents".equals(uri.getAuthority())) {
+                    String docId = uri.getLastPathSegment();
+                    if (docId != null) {
+                        int colon = docId.indexOf(':');
+                        String rel = colon >= 0 ? docId.substring(colon + 1) : docId;
+                        java.io.File f = new java.io.File(
+                                android.os.Environment.getExternalStorageDirectory(), rel);
+                        Song s = com.chumosplayer.util.MusicLoader.loadByPath(ctx, f.getAbsolutePath());
+                        if (s != null) return s;
+                    }
+                }
+                String display = queryDisplayName(ctx, uri);
+                if (display != null) {
+                    Song s = com.chumosplayer.util.MusicLoader.loadByDisplayName(ctx, display);
+                    if (s != null) return s;
+                }
+                // 其它 content:// 提供方：尝试按 _data 路径解析（部分文件管理器仍暴露真实路径）
+                String path = queryDataPath(ctx, uri);
+                if (path != null) {
+                    Song s = com.chumosplayer.util.MusicLoader.loadByPath(ctx, path);
+                    if (s != null) return s;
+                }
+                return null;
+            }
+            if ("file".equals(scheme)) {
+                String path = uri.getPath();
+                if (path == null || path.trim().isEmpty()) return null;
+                return com.chumosplayer.util.MusicLoader.loadByPath(ctx, path);
+            }
+        } catch (Exception ignore) { }
+        return null;
+    }
+
+    private static String queryDisplayName(Context ctx, android.net.Uri uri) {
+        android.database.Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(uri,
+                    new String[]{android.provider.MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignore) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
+    }
+
+    private static String queryDataPath(Context ctx, android.net.Uri uri) {
+        android.database.Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(uri,
+                    new String[]{android.provider.MediaStore.MediaColumns.DATA}, null, null, null);
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignore) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
     }
 
     /**
