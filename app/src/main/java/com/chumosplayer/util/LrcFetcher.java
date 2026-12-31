@@ -6,7 +6,7 @@ import android.os.Looper;
 
 import com.chumosplayer.model.Song;
 import com.chumosplayer.net.KugouLyricClient;
-import com.chumosplayer.net.MyFreeMP3Client;
+import com.chumosplayer.net.NeteaseClient;
 import com.chumosplayer.net.NeteaseLyricClient;
 
 import java.io.File;
@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * 在线歌词抓取：按设置里的「在线歌词音源」优先级依次尝试，取到即返回。
- * 可用音源：网易云（官方 lyric 接口 / MyFreeMP3 搜索）、酷狗（搜索→候选→下载三步）。
+ * 可用音源：网易云（按 id 取 lyric 接口 / 搜索匹配后取歌词）、酷狗（搜索→候选→下载三步）。
  * 本地歌曲取回后写入同名 .lrc，下次直接由 LocalLrcLoader 读取，无需再联网。
  */
 public final class LrcFetcher {
@@ -64,14 +64,14 @@ public final class LrcFetcher {
 
     // ---- 各音源实现（全部 try/catch，失败即返回 null 交给下一个）----
 
-    /** 网易云：线上歌曲直接按 id 走官方接口；其余用 MyFreeMP3 搜索 */
+    /** 网易云：线上歌曲直接按 id 走 lyric 接口；其余用 cloudsearch 搜歌匹配后取歌词 */
     private static String tryNetease(Song s) {
         try {
-            if (s.online && s.id > 0 && s.url != null && s.url.contains("music.163.com")) {
+            if (NeteaseClient.isNeteaseSong(s)) {
                 String l = NeteaseLyricClient.fetch(s.id);
                 if (valid(l)) return l;
             }
-            String l = MyFreeMP3Client.fetchLyrics(s.title, s.artist);
+            String l = NeteaseClient.fetchLyrics(s.title, s.artist);
             return valid(l) ? l : null;
         } catch (Exception e) {
             return null;

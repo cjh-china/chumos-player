@@ -159,7 +159,7 @@ public class CoverLoader {
                         || "未知歌手".equals(s.artist)) ? "" : s.artist.trim();
                 String kw = (artist.isEmpty() ? s.title : artist + " " + s.title);
                 if (kw == null || kw.trim().isEmpty()) return null;
-                java.util.List<Song> res = com.chumosplayer.net.MyFreeMP3Client
+                java.util.List<Song> res = com.chumosplayer.net.NeteaseClient
                         .search(kw.trim(), 1);
                 String pic = null;
                 if (res != null) {

@@ -23,7 +23,8 @@ import com.chumosplayer.R;
 import com.chumosplayer.adapter.SongAdapter;
 import com.chumosplayer.model.Song;
 import com.chumosplayer.net.BilibiliClient;
-import com.chumosplayer.net.MyFreeMP3Client;
+import com.chumosplayer.net.NeteaseCache;
+import com.chumosplayer.net.NeteaseClient;
 import com.chumosplayer.util.DownloadUtil;
 
 import java.io.IOException;
@@ -31,7 +32,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 在线搜索（myfreemp3.com.cn）+ 歌词 + 下载 */
+/** 在线搜索（网易云 + B 站）+ 歌词 + 下载 */
 public class OnlineFragment extends Fragment implements SongAdapter.Listener {
 
     private final List<Song> results = new ArrayList<>();
@@ -186,7 +187,7 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
             // 网易云与 B 站两个源并行搜索，互不阻塞
             Thread t1 = new Thread(() -> {
                 try {
-                    List<Song> songs = MyFreeMP3Client.search(kw, 1);
+                    List<Song> songs = NeteaseClient.search(kw, 1);
                     if (songs != null) netease.addAll(songs);
                 } catch (Exception e) {
                     errs[0] = e;
@@ -291,7 +292,7 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
 
     /**
      * 下载选项弹窗：
-     * - 仅缓存直链：解析网易云 302 直链存入 NeteaseCache，不落盘（省流量，播放更快）
+     * - 仅缓存直链：解析网易云直链（eapi）存入 NeteaseCache，不落盘（省流量，播放更快）
      * - 下载到本地：解析后下载到保存目录（可在输入框改目录，留空用默认/上次设置）
      */
     private void showDownloadDialog(final Song song) {
@@ -440,16 +441,22 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
             new ResolveTask(this, -1, false).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, song);
             return;
         }
+        // 网易云：外链对 VIP/高音质无效，下载前先解析成当前有效的直链
+        if (NeteaseClient.isNeteaseSong(song)) {
+            new ResolveTask(this, -1, false).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, song);
+            return;
+        }
         new DownloadTask(this, compressAudio, compressBitrate)
                 .executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, song);
     }
 
-    /** 解析 bilibili://bvid 占位为真实直链后，再播放或下载 */
+    /** 解析源占位地址（B 站 bilibili://bvid / 网易云外链）为可下载的真实直链 */
     private static class ResolveTask extends AsyncTask<Song, Void, Song> {
         private final WeakReference<OnlineFragment> ref;
         private final int playIndex;
         private final boolean playAfter;
         private Exception error;
+        private boolean trial;
 
         ResolveTask(OnlineFragment f, int playIndex, boolean playAfter) {
             ref = new WeakReference<>(f);
@@ -461,7 +468,20 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
         protected Song doInBackground(Song... songs) {
             Song s = songs[0];
             try {
-                BilibiliClient.ensureResolved(s);
+                if (s.url != null && s.url.startsWith("bilibili://")) {
+                    BilibiliClient.ensureResolved(s);
+                } else if (NeteaseClient.isNeteaseSong(s)) {
+                    // 存歌单继续用永久有效的外链占位，只在当前对象上换成临时直链
+                    if (s.sourceUrl == null || s.sourceUrl.isEmpty()) {
+                        s.sourceUrl = NeteaseClient.outerUrl(s.id);
+                    }
+                    OnlineFragment f = ref.get();
+                    Context ctx = f != null && f.getContext() != null
+                            ? f.getContext().getApplicationContext() : null;
+                    NeteaseCache.Resolved r = NeteaseCache.resolveForDownload(ctx, s);
+                    s.url = r.playUrl;
+                    trial = r.trial;
+                }
             } catch (Exception e) {
                 error = e;
             }
@@ -476,6 +496,10 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
                 Toast.makeText(f.requireContext(), "解析失败：" + error.getMessage(),
                         Toast.LENGTH_LONG).show();
                 return;
+            }
+            if (trial && !playAfter) {
+                Toast.makeText(f.requireContext(),
+                        "该歌曲为 VIP 曲目，仅能获取 45 秒试听片段", Toast.LENGTH_LONG).show();
             }
             if (playAfter && playIndex >= 0) {
                 f.onItemClick(s, playIndex); // 已解析，走正常播放路径

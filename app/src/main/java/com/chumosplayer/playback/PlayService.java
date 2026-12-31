@@ -31,7 +31,7 @@ import java.util.List;
 
 /**
  * 播放服务：MediaPlayer + 前台常驻。
- * 支持本地文件与在线 URL（网易云外链），自动切下一首。
+ * 支持本地文件与在线 URL（网易云 / B站 在线音源），自动切下一首。
  */
 public class PlayService extends Service implements
         MediaPlayer.OnCompletionListener,
@@ -53,6 +53,10 @@ public class PlayService extends Service implements
     private List<Song> queue = new ArrayList<>();
     private int index = -1;
     private final List<Listener> listeners = new ArrayList<>();
+    /** 网易云直链解析的序号：切歌/重新播放后旧的解析结果作废 */
+    private int resolveToken = 0;
+    private final android.os.Handler resolveHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
 
     /** 是否已 prepare 完成；未完成时 start()/seekTo() 会被忽略或抛 IllegalStateException */
     private boolean prepared = false;
@@ -575,6 +579,70 @@ public class PlayService extends Service implements
         clearAbRepeat(); // 片段复读只作用于当前歌曲，切换曲目自动取消
         index = ((i % queue.size()) + queue.size()) % queue.size();
         Song s = queue.get(index);
+        final int token = ++resolveToken;
+        // 网易云歌曲：url 只是永久外链/占位或上一轮解析的直链，播放前换成当前有效的直链
+        // （直链约 20 分钟过期，VIP 歌曲只有 45 秒试听）
+        if (com.chumosplayer.net.NeteaseClient.isNeteaseSong(s)) {
+            String cached = com.chumosplayer.net.NeteaseCache.cachedUrl(this, s.id);
+            if (cached != null && !cached.isEmpty()) {
+                s.url = cached;
+            } else {
+                final int wantIndex = index;
+                final Song target = s;
+                new Thread(() -> {
+                    String url = null;
+                    String err = null;
+                    try {
+                        url = com.chumosplayer.net.NeteaseCache.resolveDirect(PlayService.this, target);
+                    } catch (Exception e) {
+                        err = e.getMessage();
+                    }
+                    final String fUrl = url;
+                    final String fErr = err;
+                    resolveHandler.post(() -> {
+                        if (token != resolveToken || index != wantIndex) return;
+                        if (fUrl != null && !fUrl.isEmpty()) {
+                            if (target.sourceUrl == null || target.sourceUrl.isEmpty()) {
+                                target.sourceUrl = com.chumosplayer.net.NeteaseClient.outerUrl(target.id);
+                            }
+                            target.url = fUrl;
+                            playAt(wantIndex);
+                        } else {
+                            notifyError("网易云音源解析失败："
+                                    + (fErr == null ? "未知错误" : fErr));
+                        }
+                    });
+                }, "netease-resolve").start();
+                return;
+            }
+        }
+        // B 站歌曲：队列里可能还是 bilibili://bvid 占位（搜索列表未逐首解析 / 歌单存档），
+        // 直接交给 MediaPlayer 会报错，播放前异步解析为直链
+        if (s.online && s.url != null && s.url.startsWith("bilibili://")) {
+            final int wantIndex = index;
+            final Song target = s;
+            new Thread(() -> {
+                String url = null;
+                String err = null;
+                try {
+                    url = com.chumosplayer.net.BilibiliClient.ensureResolved(target);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String fUrl = url;
+                final String fErr = err;
+                resolveHandler.post(() -> {
+                    if (token != resolveToken || index != wantIndex) return;
+                    if (fUrl != null && !fUrl.isEmpty()) {
+                        playAt(wantIndex);
+                    } else {
+                        notifyError("B站音源解析失败："
+                                + (fErr == null ? "未知错误" : fErr));
+                    }
+                });
+            }, "bilibili-resolve").start();
+            return;
+        }
         String src = s.online ? s.url : s.path;
         // SMB 远程音乐：交给本地代理串流（MediaPlayer 只认 http）
         if (com.chumosplayer.net.SmbStreamer.isSmb(src)) {
@@ -1044,6 +1112,18 @@ public class PlayService extends Service implements
     public boolean onError(MediaPlayer mp, int what, int extra) {
         prepared = false;   // 进入 Error 状态，后续 seek/start 都会被忽略
         pendingSeekMs = -1;
+        // 在线直链有时效 / 线路可能失效：出错后让缓存失效，下次播放重新解析
+        try {
+            Song cur = currentSong();
+            if (cur != null && cur.online) {
+                if (cur.id > 0) {
+                    com.chumosplayer.net.NeteaseCache.invalidate(this, cur.id);
+                }
+                if (cur.url != null && com.chumosplayer.net.BilibiliClient.isBilibiliCdn(cur.url)) {
+                    com.chumosplayer.net.BilibiliClient.invalidateCache(cur);
+                }
+            }
+        } catch (Exception ignore) { }
         notifyError("播放失败（错误码 " + what + "," + extra + "）");
         return true;
     }

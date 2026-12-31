@@ -128,7 +128,7 @@ public class BilibiliClient {
             s.id = 0;
             // B站搜索结果里的 duration 形如 "3:45"；播放器取不到时长时进度条靠它定标尺
             try {
-                s.duration = MyFreeMP3Client.toDurationMs(optStr(o, "duration"));
+                s.duration = HttpUtil.toDurationMs(optStr(o, "duration"));
             } catch (Exception ignore) { }
             list.add(s);
         }
@@ -158,11 +158,81 @@ public class BilibiliClient {
                 ? root.getAsJsonObject("data") : null;
         if (data == null) throw new IOException("获取播放地址失败：无 data 字段");
 
-        String url = pickAudioUrl(data);
-        if (url == null || url.isEmpty()) throw new IOException("该视频没有可用的音频流");
+        List<String> candidates = pickAudioCandidates(data);
+        if (candidates.isEmpty()) throw new IOException("该视频没有可用的音频流");
 
-        putBounded(STREAM_CACHE, id, new CachedStream(url));
-        return url;
+        // 依次验证候选地址（跟随镜像 302，Range 探测真能取到数据），避免选到已失效的 P2P 节点
+        long deadline = System.currentTimeMillis() + 20000;
+        int tried = 0;
+        for (String raw : candidates) {
+            if (tried > 0 && System.currentTimeMillis() > deadline) break;
+            tried++;
+            String ok = probeStreamUrl(raw);
+            if (ok != null) {
+                putBounded(STREAM_CACHE, id, new CachedStream(ok));
+                return ok;
+            }
+        }
+        throw new IOException("B站音频直链均不可用（已尝试 " + tried + " 个线路）");
+    }
+
+    /** 探测单个候选地址：跟随重定向，带 Range 读 1 字节，能读到东西就返回最终地址 */
+    private static String probeStreamUrl(String url) {
+        String cur = url;
+        try {
+            for (int hop = 0; hop < 4; hop++) {
+                HttpURLConnection conn = HttpUtil.open(cur);
+                try {
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(5000);
+                    conn.setRequestProperty("Referer", HOME);
+                    conn.setRequestProperty("Origin", "https://www.bilibili.com");
+                    conn.setRequestProperty("Range", "bytes=0-1");
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        if (loc == null || loc.isEmpty()) return null;
+                        cur = new URL(new URL(cur), loc).toString();
+                        continue;
+                    }
+                    if (code != 200 && code != 206) return null;
+                    InputStream in = conn.getInputStream();
+                    try {
+                        return in.read() >= 0 ? cur : null;
+                    } finally {
+                        in.close();
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 缓存失效（播放失败时调用）：清掉直链缓存，并把 url 还原成 bvid 占位以便下次重新解析 */
+    public static void invalidateCache(Song s) {
+        String bvid = extractBvid(s);
+        if (bvid != null) STREAM_CACHE.remove(bvid);
+        if (s != null && s.sourceUrl != null && s.sourceUrl.startsWith(BILI_PLACEHOLDER)) {
+            s.url = s.sourceUrl;
+        }
+    }
+
+    private static String extractBvid(Song s) {
+        if (s == null) return null;
+        for (String u : new String[]{s.sourceUrl, s.url}) {
+            if (u == null) continue;
+            if (u.startsWith(BILI_PLACEHOLDER)) {
+                String b = u.substring(BILI_PLACEHOLDER.length()).trim();
+                int q = b.indexOf('?');
+                if (q >= 0) b = b.substring(0, q);
+                if (!b.isEmpty()) return b;
+            }
+        }
+        return null;
     }
 
     /** Song.url 为 bilibili://bvid 占位时解析为真实直链，并顺带补齐时长/封面 */
@@ -184,9 +254,9 @@ public class BilibiliClient {
         return s.url;
     }
 
-    /** 下载（跟随 302），复用 MyFreeMP3Client 的实现；B站 CDN 会由 open() 自动补 Referer */
+    /** 下载（跟随 302），复用 HttpUtil 的实现；B站 CDN 会由 open() 自动补 Referer */
     public static long download(String url, OutputStream out) throws IOException {
-        return MyFreeMP3Client.download(url, out);
+        return HttpUtil.download(url, out);
     }
 
     /**
@@ -199,7 +269,10 @@ public class BilibiliClient {
             if (host == null) return false;
             host = host.toLowerCase(Locale.ROOT);
             return host.endsWith("bilivideo.com") || host.endsWith("bilivideo.cn")
-                    || host.endsWith("hdslb.com") || host.endsWith("biliapi.net");
+                    || host.endsWith("hdslb.com") || host.endsWith("biliapi.net")
+                    || host.endsWith("akamaized.net")
+                    || host.endsWith("mountaintoys.cn")
+                    || host.endsWith("nexitech.cn");
         } catch (Exception e) {
             return false;
         }
@@ -252,39 +325,66 @@ public class BilibiliClient {
     // 音轨挑选
     // =====================================================================
 
-    /** 从 playurl 的 data 中挑选音质最好的音轨地址（DASH 优先，回退 durl） */
-    private static String pickAudioUrl(JsonObject data) {
+    /**
+     * 收集所有候选音频地址（按优先级排好）：
+     * - 音轨按音质 30280 > 30232 > 30216 排序；
+     * - 同一音轨内优先普通 CDN（upos 镜像等），mcdn / mountaintoys 这类 P2P 节点排后面兜底；
+     * - dash 没有音频流时回退 durl（MP4 直链，自带音轨）。
+     */
+    private static List<String> pickAudioCandidates(JsonObject data) {
+        List<String> cdn = new ArrayList<>();
+        List<String> p2p = new ArrayList<>();
         if (data.has("dash") && data.get("dash").isJsonObject()) {
             JsonObject dash = data.getAsJsonObject("dash");
             if (dash.has("audio") && dash.get("audio").isJsonArray()) {
-                JsonArray audios = dash.getAsJsonArray("audio");
-                JsonObject best = null;
-                long bestScore = -1;
-                for (JsonElement e : audios) {
+                List<JsonObject> tracks = new ArrayList<>();
+                for (JsonElement e : dash.getAsJsonArray("audio")) {
                     if (!e.isJsonObject()) continue;
                     JsonObject a = e.getAsJsonObject();
                     if (urlsOf(a).isEmpty()) continue;
-                    long score = audioRank(optLong(a, "id")) * 1_000_000_000L
-                            + optLong(a, "bandwidth");
-                    if (score > bestScore) {
-                        bestScore = score;
-                        best = a;
+                    tracks.add(a);
+                }
+                // 音质从高到低
+                java.util.Collections.sort(tracks, new java.util.Comparator<JsonObject>() {
+                    @Override public int compare(JsonObject a, JsonObject b) {
+                        long sa = audioRank(optLong(a, "id")) * 1_000_000_000L + optLong(a, "bandwidth");
+                        long sb = audioRank(optLong(b, "id")) * 1_000_000_000L + optLong(b, "bandwidth");
+                        return Long.compare(sb, sa);
+                    }
+                });
+                for (JsonObject a : tracks) {
+                    for (String u : urlsOf(a)) {
+                        if (isP2pHost(u)) addUrl(p2p, u);
+                        else addUrl(cdn, u);
                     }
                 }
-                if (best != null) return urlsOf(best).get(0);
             }
         }
-        // 回退 durl（MP4/FLV 直链，自带音轨）
+        // 普通 CDN 全不可用时再用 P2P 节点
+        for (String u : p2p) addUrl(cdn, u);
+        if (!cdn.isEmpty()) return cdn;
+
+        // 回退 durl（MP4 直链，自带音轨）
         if (data.has("durl") && data.get("durl").isJsonArray()) {
-            JsonArray durl = data.getAsJsonArray("durl");
-            for (JsonElement e : durl) {
+            for (JsonElement e : data.getAsJsonArray("durl")) {
                 if (!e.isJsonObject()) continue;
-                JsonObject o = e.getAsJsonObject();
-                List<String> urls = urlsOf(o);
-                if (!urls.isEmpty()) return urls.get(0);
+                for (String u : urlsOf(e.getAsJsonObject())) addUrl(cdn, u);
             }
         }
-        return null;
+        return cdn;
+    }
+
+    /** 是否 P2P / 边缘节点（mcdn、mountaintoys 等），稳定性和速度通常不如普通 CDN */
+    private static boolean isP2pHost(String url) {
+        try {
+            String h = new URL(url).getHost();
+            if (h == null) return false;
+            h = h.toLowerCase(Locale.ROOT);
+            return h.contains("mcdn.") || h.contains("mountaintoys")
+                    || h.contains("pcdn") || h.contains("szbdyd");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** 音质代码排序：30280(192K) > 30232(132K) > 30216(64K) > 其他 */

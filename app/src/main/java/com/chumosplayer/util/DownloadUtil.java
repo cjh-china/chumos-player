@@ -10,7 +10,7 @@ import android.os.Environment;
 import androidx.core.app.NotificationCompat;
 
 import com.chumosplayer.R;
-import com.chumosplayer.net.MyFreeMP3Client;
+import com.chumosplayer.net.HttpUtil;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -128,7 +128,11 @@ public class DownloadUtil {
                                   ProgressListener listener) throws Exception {
         File root = prepareDir(ctx);
         String safe = sanitize(filename);
-        String ext = compress ? ".m4a" : ".mp3";
+        // B 站音轨是 DASH 的 m4s（MP4 容器 / AAC），按 MP4 音频存成 .m4a 才符合真实格式
+        boolean mp4Audio = url != null && (url.toLowerCase(java.util.Locale.ROOT).contains(".m4s")
+                || url.toLowerCase(java.util.Locale.ROOT).contains(".m4a")
+                || url.toLowerCase(java.util.Locale.ROOT).contains("bilivideo"));
+        String ext = compress ? ".m4a" : (mp4Audio ? ".m4a" : ".mp3");
         String base = safe.replaceAll("\\.(mp3|m4a|flac|aac|wav|ogg)$", "");
         // 每首歌一个以歌名命名的独立文件夹，音频 / 封面 / 歌词都放在里面
         File dir = songDir(root, base);
@@ -155,7 +159,7 @@ public class DownloadUtil {
             FileOutputStream fos = new FileOutputStream(tmp);
             ProgressOutputStream pos = new ProgressOutputStream(fos, listener);
             try {
-                MyFreeMP3Client.download(url, pos);
+                HttpUtil.download(url, pos);
             } finally {
                 fos.close();
             }
@@ -307,7 +311,7 @@ public class DownloadUtil {
         try {
             FileOutputStream fos = new FileOutputStream(tmp);
             try {
-                MyFreeMP3Client.download(picUrl, fos);
+                HttpUtil.download(picUrl, fos);
             } finally {
                 fos.close();
             }

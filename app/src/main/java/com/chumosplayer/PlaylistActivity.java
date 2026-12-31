@@ -377,19 +377,30 @@ public class PlaylistActivity extends AppCompatActivity implements SongAdapter.L
         current.songs = arch;
     }
 
-    /** 播放：B 站源先解析直链，再整单入队 */
+    /** 播放：B 站 / 网易云源先解析直链，再整单入队 */
     private void playAt(final int index) {
         if (!bound || playService == null || index < 0 || index >= songs.size()) {
             Toast.makeText(this, "播放服务还没就绪，稍后再试", Toast.LENGTH_SHORT).show();
             return;
         }
         final Song s = songs.get(index);
-        if (s.online && s.url != null && s.url.startsWith("bilibili://")) {
-            Toast.makeText(this, "正在解析 B 站音源…", Toast.LENGTH_SHORT).show();
+        final boolean needBili = s.online && s.url != null && s.url.startsWith("bilibili://");
+        final boolean needNetease = com.chumosplayer.net.NeteaseClient.isNeteaseSong(s);
+        if (needBili || needNetease) {
+            Toast.makeText(this, needBili ? "正在解析 B 站音源…" : "正在解析网易云音源…",
+                    Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 String err = null;
                 try {
-                    com.chumosplayer.net.BilibiliClient.ensureResolved(s);
+                    if (needBili) {
+                        com.chumosplayer.net.BilibiliClient.ensureResolved(s);
+                    } else {
+                        if (s.sourceUrl == null || s.sourceUrl.isEmpty()) {
+                            s.sourceUrl = com.chumosplayer.net.NeteaseClient.outerUrl(s.id);
+                        }
+                        s.url = com.chumosplayer.net.NeteaseCache.resolveDirect(
+                                getApplicationContext(), s);
+                    }
                 } catch (Exception e) {
                     err = e.getMessage();
                 }
