@@ -27,7 +27,7 @@ public class SettingsActivity extends AppCompatActivity {
     private static final String[] SLEEP_LABELS = {"关闭", "15 分钟", "30 分钟", "60 分钟", "本首歌结束"};
 
     /** 在线歌词音源优先级选项 */
-    private static final String[] LYRIC_SRC_LABELS = {"网易云（默认）", "酷狗"};
+    private static final String[] LYRIC_SRC_LABELS = {"网易云（默认）", "酷狗", "QQ 音乐"};
 
     /** 摇一摇切歌档位（与 SettingsManager.SHAKE_* 顺序一致） */
     private static final String[] SHAKE_LABELS = {"关闭", "灵敏", "标准", "迟钝"};
@@ -53,7 +53,9 @@ public class SettingsActivity extends AppCompatActivity {
     /** APlayer 完整功能移植：字号 / 翻译 / 焦点 / 断点 / 自动播放 / 跳过片头 / RG / 常亮 / 过滤 / 文件名 / 恢复 / 缓存 */
     private TextView tvFontScale, tvLyricTrans, tvFocus, tvBreakpoint, tvAutoPlay,
             tvSkip, tvRg, tvKeepScreen, tvScanFilter, tvShowFilename, tvRestoreDeleted,
-            tvClearCache;
+            tvClearCache, tvDecoder;
+    private static final String[] DECODER_LABELS =
+            {"系统默认 (MediaPlayer)", "FFmpeg 解码（兼容 APE / WMA 等）"};
     /** 运行时权限请求码 */
     private static final int REQ_ALL_PERMS = 100;
     private com.chumosplayer.playback.PlayService playService;
@@ -140,6 +142,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvShowFilename = findViewById(R.id.tv_show_filename_value);
         tvRestoreDeleted = findViewById(R.id.tv_restore_deleted_value);
         tvClearCache = findViewById(R.id.tv_clear_cache_value);
+        tvDecoder = findViewById(R.id.tv_decoder_value);
 
         refreshValues();
 
@@ -187,6 +190,7 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.row_show_filename).setOnClickListener(v -> toggleShowFileName());
         findViewById(R.id.row_restore_deleted).setOnClickListener(v -> restoreDeletedSongs());
         findViewById(R.id.row_clear_cache).setOnClickListener(v -> clearCache());
+        findViewById(R.id.row_decoder).setOnClickListener(v -> pickDecoderMode());
 
         bindService(new android.content.Intent(this,
                 com.chumosplayer.playback.PlayService.class), conn,
@@ -718,6 +722,20 @@ public class SettingsActivity extends AppCompatActivity {
     private static final String[] AUTO_PLAY_LABELS = {"关闭", "插入耳机时", "启动应用时"};
     private static final String[] RG_MODE_LABELS = {"关闭", "单曲增益 (Track)", "专辑增益 (Album)"};
 
+    // ---- FFmpeg 解码方式（APlayer 的 Decoder mode）----
+    private void pickDecoderMode() {
+        int cur = SettingsManager.getDecoderMode(this);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("音频解码方式")
+                .setSingleChoiceItems(DECODER_LABELS, cur, (d, which) -> {
+                    SettingsManager.setDecoderMode(this, which);
+                    refreshValues();
+                    d.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     private void pickFontScale() {
         int cur = SettingsManager.getFontScaleIndex(this);
         new android.app.AlertDialog.Builder(this)
@@ -753,7 +771,6 @@ public class SettingsActivity extends AppCompatActivity {
         int cur = SettingsManager.getAutoPlay(this);
         new android.app.AlertDialog.Builder(this)
                 .setTitle("自动播放")
-                .setMessage("断开耳机 / 蓝牙仍按「播放习惯」里的设置自动暂停。")
                 .setSingleChoiceItems(AUTO_PLAY_LABELS, cur, (d, which) -> {
                     SettingsManager.setAutoPlay(this, which);
                     refreshValues();
@@ -769,8 +786,7 @@ public class SettingsActivity extends AppCompatActivity {
                 + " 秒 / 片尾 " + SettingsManager.getSkipOutroSec(this) + " 秒") : "已关闭";
         String[] items = {"关闭", "开启…"};
         new android.app.AlertDialog.Builder(this)
-                .setTitle("跳过片头片尾")
-                .setMessage("当前：" + cur + "\n开启后会自动跳过每首歌开头 / 结尾的固定秒数。")
+                .setTitle("跳过片头片尾 · 当前：" + cur)
                 .setSingleChoiceItems(items, on ? 1 : 0, (d, which) -> {
                     if (which == 0) {
                         SettingsManager.setSkipIntroOutro(this, false);
@@ -819,7 +835,6 @@ public class SettingsActivity extends AppCompatActivity {
         };
         new android.app.AlertDialog.Builder(this)
                 .setTitle("ReplayGain 音量平衡")
-                .setMessage("读取音频文件里的 ReplayGain 标签，自动平衡不同歌曲的响度。")
                 .setItems(items, (d, which) -> {
                     if (which <= 2) {
                         SettingsManager.setReplayGainMode(this, which);
@@ -868,7 +883,6 @@ public class SettingsActivity extends AppCompatActivity {
         for (int i = 0; i < opts.length; i++) if (opts[i] == cur) checked = i;
         new android.app.AlertDialog.Builder(this)
                 .setTitle("过滤短音频")
-                .setMessage("短于该时长的音频不会出现在本地曲库（下载的歌曲不受影响）。")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     SettingsManager.setScanMinDurationSec(this, opts[which]);
                     refreshValues();
@@ -1002,6 +1016,10 @@ public class SettingsActivity extends AppCompatActivity {
         if (tvClearCache != null) {
             tvClearCache.setText(com.chumosplayer.util.CacheTools.formatSize(
                     com.chumosplayer.util.CacheTools.cacheSize(this)));
+        }
+        if (tvDecoder != null) {
+            int dmode = SettingsManager.getDecoderMode(this);
+            tvDecoder.setText(DECODER_LABELS[Math.max(0, Math.min(dmode, DECODER_LABELS.length - 1))]);
         }
         tvSystemApp.setText(com.chumosplayer.util.SystemAppInstaller.isSystemApp(this)
                 ? "已是系统应用" : "未安装（需 Root）");
@@ -1321,9 +1339,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void pickLyricSource() {
         int cur = SettingsManager.getLyricSource(this);
         new android.app.AlertDialog.Builder(this)
-                .setTitle("在线歌词音源")
-                .setMessage("缺歌词时按这里的优先级联网获取；一个源没有会自动尝试另一个。"
-                        + "\n本地已有的 .lrc / 内嵌歌词始终优先，不受此项影响。")
+                .setTitle("在线歌词音源（失败自动换源）")
                 .setSingleChoiceItems(LYRIC_SRC_LABELS, cur, (d, which) -> {
                     SettingsManager.setLyricSource(this, which);
                     refreshValues();

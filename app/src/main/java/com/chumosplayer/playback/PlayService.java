@@ -1414,6 +1414,39 @@ public class PlayService extends Service implements
             return;
         }
         String src = s.online ? s.url : s.path;
+        // FFmpeg 解码方式：本地文件（以及 APE 这种系统常不支持格式）先转 FLAC 缓存再交给 MediaPlayer
+        if (!s.online && s.path != null) {
+            String lower = s.path.toLowerCase(java.util.Locale.ROOT);
+            boolean ffmpegRequired = com.chumosplayer.util.SettingsManager.getDecoderMode(this)
+                    == com.chumosplayer.util.SettingsManager.DECODER_FFMPEG
+                    || lower.endsWith(".ape");
+            if (ffmpegRequired && !FFMPEG_FAILED.contains(s.path)) {
+                java.io.File cached = com.chumosplayer.util.FFmpegDecoder.cachedFile(this, s.path);
+                if (cached != null && cached.exists() && cached.length() > 0) {
+                    src = cached.getAbsolutePath();
+                } else {
+                    final int wantIndex = index;
+                    final Song target = s;
+                    new Thread(() -> {
+                        final java.io.File out = com.chumosplayer.util.FFmpegDecoder
+                                .decodeToCache(PlayService.this, target.path);
+                        resolveHandler.post(() -> {
+                            if (token != resolveToken || index != wantIndex) return;
+                            if (out != null && out.exists() && out.length() > 0) {
+                                playAtInternal(wantIndex, false);
+                            } else {
+                                // 解码失败：记住这首，避免每次播放都重试，回退系统解码
+                                FFMPEG_FAILED.add(target.path);
+                                android.widget.Toast.makeText(PlayService.this,
+                                        "FFmpeg 解码失败，已回退系统解码", android.widget.Toast.LENGTH_SHORT).show();
+                                playAtInternal(wantIndex, false);
+                            }
+                        });
+                    }, "ffmpeg-decode").start();
+                    return;
+                }
+            }
+        }
         // SMB 远程音乐：交给本地代理串流（MediaPlayer 只认 http）
         if (com.chumosplayer.net.SmbStreamer.isSmb(src)) {
             try {
@@ -1763,6 +1796,10 @@ public class PlayService extends Service implements
     public void removeListener(Listener l) { listeners.remove(l); }
 
     // ---- MediaPlayer 回调 ----
+
+    /** FFmpeg 解码失败过的文件（本次进程内不再重试，直接回退系统解码） */
+    private static final java.util.Set<String> FFMPEG_FAILED =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
 
     @Override
     public void onPrepared(MediaPlayer mp) {

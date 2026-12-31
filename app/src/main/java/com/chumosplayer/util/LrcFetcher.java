@@ -56,17 +56,14 @@ public final class LrcFetcher {
 
     private static String fetchBlockingInner(Context ctx, Song song) {
         if (song == null) return null;
-        boolean kugouFirst = ctx != null
-                && SettingsManager.getLyricSource(ctx) == SettingsManager.LYRIC_SRC_KUGOU;
-        if (kugouFirst) {
-            String l = tryKugou(song);
-            if (valid(l)) return l;
-            l = tryNetease(song);
-            if (valid(l)) return l;
-        } else {
-            String l = tryNetease(song);
-            if (valid(l)) return l;
-            l = tryKugou(song);
+        int pref = ctx != null ? SettingsManager.getLyricSource(ctx) : SettingsManager.LYRIC_SRC_NETEASE;
+        // 按设置首选音源优先，失败后依次尝试其余两个音源（网易云 / 酷狗 / QQ）
+        int[] order = {pref, (pref + 1) % 3, (pref + 2) % 3};
+        for (int src : order) {
+            String l;
+            if (src == SettingsManager.LYRIC_SRC_KUGOU) l = tryKugou(song);
+            else if (src == SettingsManager.LYRIC_SRC_QQ) l = tryQQ(song);
+            else l = tryNetease(song);
             if (valid(l)) return l;
         }
         return null;
@@ -75,18 +72,35 @@ public final class LrcFetcher {
     // ---- 各音源实现（全部 try/catch，失败即返回 null 交给下一个）----
 
     /**
-     * 取歌词翻译（APlayer 的歌词翻译）：网易云 tlyric，按歌曲 id 或搜索匹配。
+     * 取歌词翻译（APlayer 的歌词翻译）：先网易云 tlyric，再 QQ 歌词翻译。
      * 仅作展示层补充，不写入本地 .lrc，失败返回 null。
      */
     public static String fetchTranslationBlocking(Song song) {
         if (song == null) return null;
         try {
+            String tr = null;
             if (NeteaseClient.isNeteaseSong(song)) {
-                String tr = NeteaseLyricClient.fetchTranslation(song.id);
-                if (valid(tr)) return tr;
+                tr = NeteaseLyricClient.fetchTranslation(song.id);
             }
-            String tr = NeteaseClient.fetchTranslation(song.title, song.artist);
-            return valid(tr) ? tr : null;
+            if (!valid(tr)) tr = NeteaseClient.fetchTranslation(song.title, song.artist);
+            if (valid(tr)) return tr;
+        } catch (Exception ignore) { }
+        try {
+            com.chumosplayer.net.QQMusicClient.LyricResult r =
+                    com.chumosplayer.net.QQMusicClient.fetchLyrics(
+                            song.title, song.artist, song.duration);
+            if (r != null && valid(r.translation)) return r.translation;
+        } catch (Exception ignore) { }
+        return null;
+    }
+
+    /** QQ 音乐：按 歌名/歌手/时长 搜索候选，取歌词 */
+    private static String tryQQ(Song s) {
+        try {
+            com.chumosplayer.net.QQMusicClient.LyricResult r =
+                    com.chumosplayer.net.QQMusicClient.fetchLyrics(
+                            s.title, s.artist, s.duration);
+            return r != null && valid(r.lrc) ? r.lrc : null;
         } catch (Exception e) {
             return null;
         }

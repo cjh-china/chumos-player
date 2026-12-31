@@ -56,6 +56,8 @@ android {
 dependencies {
     // SMB 远程音乐：smbj 及其运行时依赖（本地 jar，离线构建可用）
     implementation fileTree(dir: 'libs', include: ['*.jar'])
+    // FFmpeg 解码（兼容模式）：ffmpeg-kit-audio AAR + smart-exception-java
+    implementation files('libs/ffmpeg-kit-audio.aar')
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.9.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'

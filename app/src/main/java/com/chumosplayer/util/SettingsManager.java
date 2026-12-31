@@ -31,8 +31,28 @@ public final class SettingsManager {
     /** 在线歌词音源优先级 */
     public static final int LYRIC_SRC_NETEASE = 0;
     public static final int LYRIC_SRC_KUGOU = 1;
-    public static final int LYRIC_SRC_COUNT = 2;
+    public static final int LYRIC_SRC_QQ = 2;
+    public static final int LYRIC_SRC_COUNT = 3;
     private static final String KEY_LYRIC_SOURCE = "lyric_source";
+
+    /** 音频解码方式（APlayer 的 Decoder mode）：0 系统默认 / 1 FFmpeg 兼容解码 */
+    public static final int DECODER_SYSTEM = 0;
+    public static final int DECODER_FFMPEG = 1;
+    private static final String KEY_DECODER_MODE = "decoder_mode";
+
+    public static int getDecoderMode(Context c) {
+        try {
+            int v = sp(c).getInt(KEY_DECODER_MODE, DECODER_SYSTEM);
+            return v == DECODER_FFMPEG ? DECODER_FFMPEG : DECODER_SYSTEM;
+        } catch (Exception e) {
+            return DECODER_SYSTEM;
+        }
+    }
+
+    public static void setDecoderMode(Context c, int mode) {
+        sp(c).edit().putInt(KEY_DECODER_MODE,
+                mode == DECODER_FFMPEG ? DECODER_FFMPEG : DECODER_SYSTEM).apply();
+    }
     private static final String KEY_SCAN_DIRS = "manual_scan_dirs";
     private static final String KEY_COVER_FETCH = "cover_fetch";
     private static final String KEY_HOME_TABS = "home_tabs";

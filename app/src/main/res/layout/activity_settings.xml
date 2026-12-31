@@ -118,6 +118,15 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/row_decoder"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="音频解码方式" />
+                <TextView
+                    android:id="@+id/tv_decoder_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:id="@+id/row_sleep"
                 style="@style/SettingsRow">
                 <TextView style="@style/SettingsItemTitle" android:text="睡眠定时" />
