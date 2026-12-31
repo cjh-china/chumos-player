@@ -97,3 +97,15 @@ gradle assembleDebug assembleRelease
 要是这东西刚好合你胃口，右上角那颗小星星就拜托了，有人点一下真的会让人更愿意继续修 bug (´・ω・`)♡
 
 Star 嘛……本来就是用来伸手要的，不是吗？ (⁄ ⁄•⁄ω⁄•⁄ ⁄) ｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡
+
+---
+
+## 致敬
+
+骂归骂，还是得谢谢把路先趟出来的人：
+
+- [howshea/ArtisanMusic](https://github.com/howshea/ArtisanMusic)、[rRemix/APlayer](https://github.com/rRemix/APlayer) —— 功能清单和交互上借过不少主意，代码都是自己写的。
+- [bilibili-plugins/bilibili-api-collect](https://github.com/bilibili-plugins/bilibili-api-collect)、[alpaca-herd/cria](https://github.com/alpaca-herd/cria) 以及 `@neteasecloudmusicapienhanced/api` —— 那些不肯好好给接口的地方，多亏有人一点点摸清楚了。
+- 还有所有被难用的软件气到、却还是坐下来自己写了个替代品的人。
+
+能安安静静听一首歌，这件事值得认真对待。 (｡•́︿•̀｡)ﾉ
