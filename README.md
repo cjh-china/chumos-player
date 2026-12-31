@@ -102,10 +102,10 @@ Star 嘛……本来就是用来伸手要的，不是吗？ (⁄ ⁄•⁄ω⁄�
 
 ## 致敬
 
-骂归骂，还是得谢谢把路先趟出来的人：
+这个播放器站在不少人的肩膀上，记一笔：
 
-- [howshea/ArtisanMusic](https://github.com/howshea/ArtisanMusic)、[rRemix/APlayer](https://github.com/rRemix/APlayer) —— 功能清单和交互上借过不少主意，代码都是自己写的。
-- [bilibili-plugins/bilibili-api-collect](https://github.com/bilibili-plugins/bilibili-api-collect)、[alpaca-herd/cria](https://github.com/alpaca-herd/cria) 以及 `@neteasecloudmusicapienhanced/api` —— 那些不肯好好给接口的地方，多亏有人一点点摸清楚了。
-- 还有所有被难用的软件气到、却还是坐下来自己写了个替代品的人。
+- [howshea/ArtisanMusic](https://github.com/howshea/ArtisanMusic) 与 [rRemix/APlayer](https://github.com/rRemix/APlayer)：功能组织和交互思路给了参考，实现均为独立编写。
+- [bilibili-plugins/bilibili-api-collect](https://github.com/bilibili-plugins/bilibili-api-collect)、[alpaca-herd/cria](https://github.com/alpaca-herd/cria) 与 `@neteasecloudmusicapienhanced/api`：把各家不公开的接口和协议摸清，省去了大量试错。
+- 所有为逆向研究、接口文档和维护付出时间的人。
 
-能安安静静听一首歌，这件事值得认真对待。 (｡•́︿•̀｡)ﾉ
+也致所有被难用的软件逼到最终自己动手的人。能安安静静听一首歌，本不该是件需要折腾的事。
