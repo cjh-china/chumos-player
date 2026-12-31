@@ -139,6 +139,13 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
             adapter.setCurrentSong(com.chumosplayer.playback.PlayService.snapshotSong());
             adapter.refreshFavorites(requireContext());
         }
+        // 从「所有文件访问」设置页返回后，继续执行刚才挂起的下载
+        if (pendingDownload != null && android.os.Build.VERSION.SDK_INT >= 30
+                && android.os.Environment.isExternalStorageManager()) {
+            Song s = pendingDownload;
+            pendingDownload = null;
+            doStartDownload(s);
+        }
     }
 
     private void startSearch(String kw) {
@@ -368,7 +375,35 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
     }
 
     private void startDownload(Song song) {
-        // 下载要写公共存储目录，需先确保已授予写权限（READ 权限不足以写入）
+        // 下载要写公共存储目录：Android 11+ 需要「所有文件访问」，Android 10 及以下才用 WRITE_EXTERNAL_STORAGE
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            if (!android.os.Environment.isExternalStorageManager()) {
+                pendingDownload = song;
+                new android.app.AlertDialog.Builder(requireContext())
+                        .setTitle("需要「所有文件访问」权限")
+                        .setMessage("下载的音乐会保存到公共存储目录。"
+                                + "Android 11 及以上需要授予「所有文件访问」权限才能写入。\n\n"
+                                + "即将跳转到系统设置，请为本应用打开该开关，返回后会自动继续下载。")
+                        .setPositiveButton("去授权", (d, w) -> {
+                            try {
+                                startActivity(new android.content.Intent(
+                                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        android.net.Uri.parse("package:"
+                                                + requireContext().getPackageName())));
+                            } catch (Exception e) {
+                                try {
+                                    startActivity(new android.content.Intent(
+                                            android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                                } catch (Exception ignore) { }
+                            }
+                        })
+                        .setNegativeButton(android.R.string.cancel, (d, w) -> pendingDownload = null)
+                        .show();
+                return;
+            }
+            doStartDownload(song);
+            return;
+        }
         if (androidx.core.content.ContextCompat.checkSelfPermission(requireContext(),
                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -390,7 +425,10 @@ public class OnlineFragment extends Fragment implements SongAdapter.Listener {
                 pendingDownload = null;
                 if (s != null) doStartDownload(s);
             } else {
-                Toast.makeText(requireContext(), "需要存储权限才能下载", Toast.LENGTH_LONG).show();
+                pendingDownload = null;
+                Toast.makeText(requireContext(),
+                        com.chumosplayer.util.Permissions.writeDeniedMessage(),
+                        Toast.LENGTH_LONG).show();
             }
         }
     }

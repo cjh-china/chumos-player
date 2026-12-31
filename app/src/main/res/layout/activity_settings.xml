@@ -251,6 +251,15 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/row_system_app"
+                style="@style/SettingsRow">
+                <TextView style="@style/SettingsItemTitle" android:text="安装为系统应用（Root）" />
+                <TextView
+                    android:id="@+id/tv_system_app_value"
+                    style="@style/SettingsItemValue" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:id="@+id/row_tag_editor"
                 style="@style/SettingsRow">
                 <TextView style="@style/SettingsItemTitle" android:text="标签编辑器" />

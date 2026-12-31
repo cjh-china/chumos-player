@@ -47,6 +47,7 @@ public class SettingsActivity extends AppCompatActivity {
     private TextView tvWebdav;
     private TextView tvSmb;
     private TextView tvGrantStatus;
+    private TextView tvSystemApp;
     /** v2.1：播放习惯 */
     private TextView tvShake, tvUnplug, tvLyricOffset;
     /** 运行时权限请求码 */
@@ -118,6 +119,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvWebdav = findViewById(R.id.tv_webdav_value);
         tvSmb = findViewById(R.id.tv_smb_value);
         tvGrantStatus = findViewById(R.id.tv_grant_status);
+        tvSystemApp = findViewById(R.id.tv_system_app_value);
         tvShake = findViewById(R.id.tv_shake_value);
         tvUnplug = findViewById(R.id.tv_unplug_value);
         tvLyricOffset = findViewById(R.id.tv_lyric_offset_value);
@@ -145,6 +147,7 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.row_float_lyric).setOnClickListener(v -> toggleFloatLyric());
         findViewById(R.id.row_tag_editor).setOnClickListener(v -> toggleTagEditor());
         findViewById(R.id.row_grant_all).setOnClickListener(v -> grantAllPermissions());
+        findViewById(R.id.row_system_app).setOnClickListener(v -> installAsSystemApp());
         findViewById(R.id.row_backup).setOnClickListener(v -> doBackup());
         findViewById(R.id.row_restore).setOnClickListener(v -> doRestore());
         findViewById(R.id.row_shake).setOnClickListener(v -> pickShakeLevel());
@@ -178,14 +181,12 @@ public class SettingsActivity extends AppCompatActivity {
         if (tvGrantStatus == null) return;
         boolean ok = true;
         if (android.os.Build.VERSION.SDK_INT >= 23) {
-            if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) ok = false;
-            if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) ok = false;
+            // Android 13+ 检查 READ_MEDIA_AUDIO（或「所有文件访问」），旧版检查 READ_EXTERNAL_STORAGE
+            if (!com.chumosplayer.util.Permissions.hasAudioRead(this)) ok = false;
+            // Android 11+ 写公共目录靠「所有文件访问」，旧版靠 WRITE_EXTERNAL_STORAGE
+            if (!com.chumosplayer.util.Permissions.canWritePublicStorage(this)) ok = false;
             if (!android.provider.Settings.canDrawOverlays(this)) ok = false;
         }
-        if (android.os.Build.VERSION.SDK_INT >= 30
-                && !android.os.Environment.isExternalStorageManager()) ok = false;
         if (android.os.Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) ok = false;
@@ -439,27 +440,56 @@ public class SettingsActivity extends AppCompatActivity {
     /** 一键申请所有所需权限 */
     private void grantAllPermissions() {
         StringBuilder missing = new StringBuilder();
+        java.util.List<String> req = new java.util.ArrayList<>();
+        boolean audioOk = true;
+        boolean writeOk = true;
+        boolean notifOk = true;
 
-        // 1) 运行时权限：存储读写 + 通知（Android 13+ 的通知栏播放控制）
+        // 1) 运行时权限：
+        //    - 读取本地音乐：Android 13+ 是 READ_MEDIA_AUDIO（音乐和音频），旧版是 READ_EXTERNAL_STORAGE
+        //    - 写公共目录（下载）：Android 11+ 由「所有文件访问」承担，仅 Android 10 及以下申请 WRITE_EXTERNAL_STORAGE
+        //    - 通知（Android 13+ 的通知栏播放控制）
         if (android.os.Build.VERSION.SDK_INT >= 23) {
-            java.util.List<String> req = new java.util.ArrayList<>();
-            for (String p : new String[]{
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE}) {
-                if (checkSelfPermission(p) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    req.add(p);
+            audioOk = com.chumosplayer.util.Permissions.hasAudioRead(this);
+            if (!audioOk) {
+                for (String p : com.chumosplayer.util.Permissions.audioReadRequest()) {
+                    if (checkSelfPermission(p)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED
+                            && !req.contains(p)) {
+                        req.add(p);
+                    }
+                }
+                missing.append(android.os.Build.VERSION.SDK_INT >= 33
+                        ? "· 音乐和音频（读取本地音乐）：未授予\n"
+                        : "· 存储读取（读取本地音乐）：未授予\n");
+            }
+            if (android.os.Build.VERSION.SDK_INT < 30) {
+                writeOk = com.chumosplayer.util.Permissions.canWritePublicStorage(this);
+                if (!writeOk) {
+                    for (String p : com.chumosplayer.util.Permissions.writePublicRequest()) {
+                        if (checkSelfPermission(p)
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                && !req.contains(p)) {
+                            req.add(p);
+                        }
+                    }
+                    missing.append("· 存储写入（下载到本地）：未授予\n");
                 }
             }
-            if (android.os.Build.VERSION.SDK_INT >= 33
-                    && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                req.add(android.Manifest.permission.POST_NOTIFICATIONS);
-                missing.append("· 通知（通知栏播放控制）：未授予\n");
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                notifOk = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                if (!notifOk) {
+                    if (!req.contains(android.Manifest.permission.POST_NOTIFICATIONS)) {
+                        req.add(android.Manifest.permission.POST_NOTIFICATIONS);
+                    }
+                    missing.append("· 通知（通知栏播放控制）：未授予\n");
+                }
             }
             if (!req.isEmpty()) {
                 requestPermissions(req.toArray(new String[0]), REQ_ALL_PERMS);
-            } else {
-                missing.append("· 存储读写 / 通知：已授予\n");
+            } else if (audioOk && writeOk && notifOk) {
+                missing.append("· 音乐 / 存储与通知：已授予\n");
             }
         }
 
@@ -469,10 +499,10 @@ public class SettingsActivity extends AppCompatActivity {
             missing.append("· 悬浮窗（桌面歌词）：未授予\n");
         }
 
-        // 3) 所有文件访问（Android 11+，写 TF 卡等）
+        // 3) 所有文件访问（Android 11+，用于读取全部音频 / 写入外置存储）
         if (android.os.Build.VERSION.SDK_INT >= 30
                 && !android.os.Environment.isExternalStorageManager()) {
-            missing.append("· 所有文件访问（外置存储）：未授予\n");
+            missing.append("· 所有文件访问（Android 11+ 读取本地音乐 / 下载到公共目录）：未授予\n");
         }
 
         // 逐项引导：先运行时权限弹窗，再依次跳系统设置
@@ -672,7 +702,105 @@ public class SettingsActivity extends AppCompatActivity {
                 ? SHAKE_LABELS[shake] : SHAKE_LABELS[0]);
         tvUnplug.setText(SettingsManager.isPauseOnUnplug(this) ? "已开启" : "已关闭");
         tvLyricOffset.setText(lyricOffsetLabel());
+        tvSystemApp.setText(com.chumosplayer.util.SystemAppInstaller.isSystemApp(this)
+                ? "已是系统应用" : "未安装（需 Root）");
         updateGrantStatus();
+    }
+
+    /** 安装为系统应用：把本应用 APK 写入 /system/framework（需要 Root，重启后生效） */
+    private void installAsSystemApp() {
+        if (com.chumosplayer.util.SystemAppInstaller.isSystemApp(this)) {
+            Toast.makeText(this, "当前已经是系统应用，无需重复安装", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 第一步：先主动申请 Root 权限（触发 Magisk / KernelSU 授权弹窗）
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final android.app.AlertDialog asking = new android.app.AlertDialog.Builder(this)
+                .setTitle("申请 Root 权限")
+                .setMessage("安装为系统应用需要 Root 权限。\n\n"
+                        + "即将触发 Root 管理器的授权弹窗，请选择「允许」。")
+                .setPositiveButton(null, null)
+                .setNegativeButton(android.R.string.cancel,
+                        (d, w) -> cancelled.set(true))
+                .setOnCancelListener(d -> cancelled.set(true))
+                .create();
+        asking.show();
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            final com.chumosplayer.util.SystemAppInstaller.Result root =
+                    com.chumosplayer.util.SystemAppInstaller.requestRoot();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || cancelled.get()) return;
+                try { asking.dismiss(); } catch (Exception ignore) { }
+                if (!root.ok) {
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("未获得 Root 权限")
+                            .setMessage(root.message)
+                            .setPositiveButton("重试", (d, w) -> installAsSystemApp())
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show();
+                    return;
+                }
+                showSystemAppConfirmDialog();
+            });
+        }, "root-request").start();
+    }
+
+    /** Root 已授权后的安装确认弹窗 */
+    private void showSystemAppConfirmDialog() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("安装为系统应用（已获得 Root 权限）")
+                .setMessage("将把当前版本的安装包写入系统分区：\n\n"
+                        + "· 目标位置：" + com.chumosplayer.util.SystemAppInstaller.TARGET_PATH + "\n"
+                        + "· 若系统分区只读（Magisk / KernelSU 等环境），会自动改用同名系统模块，"
+                        + "重启后挂载到上述位置\n\n"
+                        + "重启后本应用会成为系统自带的软件（恢复出厂 / 卸载更新都无法移除），"
+                        + "安装过程中请不要中断。\n\n确定开始安装吗？")
+                .setPositiveButton("开始安装", (d, w) -> runSystemAppInstall())
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void runSystemAppInstall() {
+        final android.app.AlertDialog progress = new android.app.AlertDialog.Builder(this)
+                .setTitle("正在安装为系统应用")
+                .setMessage("正在写入系统分区，请稍候…\n安装过程中请不要中断。")
+                .setCancelable(false)
+                .create();
+        progress.show();
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            final com.chumosplayer.util.SystemAppInstaller.Result result =
+                    com.chumosplayer.util.SystemAppInstaller.install(app);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try { progress.dismiss(); } catch (Exception ignore) { }
+                refreshValues();
+                if (result.ok) {
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("安装成功")
+                            .setMessage(result.message + "\n\n重启设备后生效，现在重启吗？")
+                            .setPositiveButton("立即重启", (dd, ww) -> new Thread(() -> {
+                                boolean rebooted =
+                                        com.chumosplayer.util.SystemAppInstaller.reboot();
+                                if (!rebooted) {
+                                    runOnUiThread(() -> Toast.makeText(this,
+                                            "重启命令发送失败，请手动重启设备",
+                                            Toast.LENGTH_LONG).show());
+                                }
+                            }, "system-app-reboot").start())
+                            .setNegativeButton("稍后手动重启", null)
+                            .show();
+                } else {
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("安装失败")
+                            .setMessage(result.message)
+                            .setPositiveButton("知道了", null)
+                            .show();
+                }
+            });
+        }, "system-app-install").start();
     }
 
     private String greetingLabel(int delayMs) {

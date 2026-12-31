@@ -224,10 +224,9 @@ public class LocalMusicFragment extends Fragment
 
     /** 重新扫描（下拉刷新 / 黑名单变更后调用） */
     public void reload() {
-        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_EXTERNAL_STORAGE)
-                != PackageManager.PERMISSION_GRANTED) {
+        if (!com.chumosplayer.util.Permissions.hasAudioRead(requireContext())) {
             if (swipe != null) swipe.setRefreshing(false);
-            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 1);
+            requestPermissions(com.chumosplayer.util.Permissions.audioReadRequest(), 1);
             return;
         }
         doLoad();
@@ -429,9 +428,8 @@ public class LocalMusicFragment extends Fragment
     }
 
     private void loadIfNeeded() {
-        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_EXTERNAL_STORAGE)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 1);
+        if (!com.chumosplayer.util.Permissions.hasAudioRead(requireContext())) {
+            requestPermissions(com.chumosplayer.util.Permissions.audioReadRequest(), 1);
             return;
         }
         if (allSongs.isEmpty()) doLoad();
@@ -440,11 +438,12 @@ public class LocalMusicFragment extends Fragment
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
-        if (requestCode == 1 && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == 1 && com.chumosplayer.util.Permissions.hasAudioRead(requireContext())) {
             doLoad();
         } else if (requestCode == 1) {
-            Toast.makeText(requireContext(), R.string.permission_needed, Toast.LENGTH_LONG).show();
+            Toast.makeText(requireContext(),
+                    com.chumosplayer.util.Permissions.audioDeniedMessage(requireContext()),
+                    Toast.LENGTH_LONG).show();
         }
     }
 

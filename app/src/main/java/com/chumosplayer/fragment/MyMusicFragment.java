@@ -333,10 +333,9 @@ public class MyMusicFragment extends Fragment {
 
     /** 一键播放全部 / 随机播放全部（读取媒体库放后台线程，避免卡顿） */
     private void playAll(final boolean shuffle) {
-        if (ContextCompat.checkSelfPermission(requireContext(),
-                Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+        if (!com.chumosplayer.util.Permissions.hasAudioRead(requireContext())) {
             pendingShuffle = shuffle;
-            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_READ);
+            requestPermissions(com.chumosplayer.util.Permissions.audioReadRequest(), REQ_READ);
             return;
         }
         final android.content.Context app = requireContext().getApplicationContext();
@@ -364,11 +363,12 @@ public class MyMusicFragment extends Fragment {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
-        if (requestCode == REQ_READ && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == REQ_READ
+                && com.chumosplayer.util.Permissions.hasAudioRead(requireContext())) {
             playAll(pendingShuffle);
         } else if (requestCode == REQ_READ) {
-            Toast.makeText(requireContext(), R.string.permission_needed,
+            Toast.makeText(requireContext(),
+                    com.chumosplayer.util.Permissions.audioDeniedMessage(requireContext()),
                     Toast.LENGTH_LONG).show();
         }
     }
