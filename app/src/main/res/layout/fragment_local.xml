@@ -60,6 +60,12 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/btn_select"
+            style="@style/RoundIconButton"
+            android:src="@drawable/ic_select"
+            android:contentDescription="多选" />
+
+        <ImageButton
             android:id="@+id/btn_sort"
             style="@style/RoundIconButton"
             android:src="@drawable/ic_sort"
@@ -165,4 +171,73 @@
 
         <include layout="@layout/view_empty_state" />
     </FrameLayout>
+
+    <!-- 多选操作栏：只在该模式下出现，把批量动作集中在一个拇指可达的区域（底部热区） -->
+    <LinearLayout
+        android:id="@+id/selection_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/bg_sel_bar"
+        android:elevation="8dp"
+        android:paddingStart="@dimen/space_3"
+        android:paddingEnd="@dimen/space_1"
+        android:paddingTop="@dimen/space_1"
+        android:paddingBottom="@dimen/space_1"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btn_sel_all"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target"
+            android:gravity="center_vertical"
+            android:paddingEnd="@dimen/space_3"
+            android:background="?attr/selectableItemBackground"
+            android:text="全选"
+            android:textColor="?attr/appAccent"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_sel_count"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="已选 0 首"
+            android:textColor="?attr/appTextSecondary"
+            android:textSize="13sp" />
+
+        <ImageButton
+            android:id="@+id/btn_sel_playlist"
+            android:layout_width="44dp"
+            android:layout_height="@dimen/touch_target"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_playlist"
+            android:contentDescription="加入歌单" />
+
+        <ImageButton
+            android:id="@+id/btn_sel_fav"
+            android:layout_width="44dp"
+            android:layout_height="@dimen/touch_target"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_favorite_border"
+            android:contentDescription="收藏所选" />
+
+        <ImageButton
+            android:id="@+id/btn_sel_delete"
+            android:layout_width="44dp"
+            android:layout_height="@dimen/touch_target"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_delete"
+            android:contentDescription="删除所选" />
+
+        <ImageButton
+            android:id="@+id/btn_sel_close"
+            android:layout_width="44dp"
+            android:layout_height="@dimen/touch_target"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_close"
+            android:contentDescription="退出多选" />
+    </LinearLayout>
 </LinearLayout>

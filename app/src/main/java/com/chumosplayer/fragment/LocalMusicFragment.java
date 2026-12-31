@@ -74,6 +74,13 @@ public class LocalMusicFragment extends Fragment
     private String query = "";
     private int sortMode = 0;
 
+    /** 多选模式：临时状态，退出页面或切换分类即复位 */
+    private boolean selecting;
+    /** 文件修改时间缓存：按「最近添加」排序时避免每次比较都 stat 磁盘 */
+    private final Map<String, Long> mtimeCache = new java.util.HashMap<>();
+    private View selectionBar, btnSelect;
+    private TextView tvSelCount, btnSelAll;
+
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
@@ -118,6 +125,22 @@ public class LocalMusicFragment extends Fragment
         });
         btnClear.setOnClickListener(v -> etSearch.setText(""));
         view.findViewById(R.id.btn_sort).setOnClickListener(v -> pickSort());
+
+        // ---- 多选：入口 + 底部操作栏 ----
+        btnSelect = view.findViewById(R.id.btn_select);
+        selectionBar = view.findViewById(R.id.selection_bar);
+        tvSelCount = view.findViewById(R.id.tv_sel_count);
+        btnSelAll = view.findViewById(R.id.btn_sel_all);
+        btnSelect.setOnClickListener(v -> setSelecting(!selecting));
+        view.findViewById(R.id.btn_sel_close).setOnClickListener(v -> setSelecting(false));
+        btnSelAll.setOnClickListener(v -> {
+            if (adapter == null) return;
+            adapter.selectAll(!adapter.isAllSelected());
+            updateSelCount();
+        });
+        view.findViewById(R.id.btn_sel_playlist).setOnClickListener(v -> batchAddToPlaylist());
+        view.findViewById(R.id.btn_sel_fav).setOnClickListener(v -> batchFavorite());
+        view.findViewById(R.id.btn_sel_delete).setOnClickListener(v -> confirmBatchDelete());
 
         tabs[0] = view.findViewById(R.id.tab_song);
         tabs[1] = view.findViewById(R.id.tab_artist);
@@ -185,7 +208,8 @@ public class LocalMusicFragment extends Fragment
     }
 
     private void pickSort() {
-        final String[] labels = {"按歌名 A–Z", "按歌手", "按时长（长 → 短）", "按歌名 Z–A"};
+        final String[] labels = {"按歌名 A–Z", "按歌手", "按时长（长 → 短）",
+                "按歌名 Z–A", "按专辑", "最近添加（新 → 旧）"};
         new android.app.AlertDialog.Builder(requireContext())
                 .setTitle("排序方式")
                 .setSingleChoiceItems(labels, sortMode, (d, which) -> {
@@ -329,10 +353,22 @@ public class LocalMusicFragment extends Fragment
                     case 1: return safe(a.artist).compareToIgnoreCase(safe(b.artist));
                     case 2: return Long.compare(b.duration, a.duration);
                     case 3: return safe(b.title).compareToIgnoreCase(safe(a.title));
+                    case 4: return safe(a.album).compareToIgnoreCase(safe(b.album));
+                    case 5: return Long.compare(mtimeOf(b), mtimeOf(a));
                     default: return safe(a.title).compareToIgnoreCase(safe(b.title));
                 }
             }
         });
+    }
+
+    /** 文件最后修改时间（带缓存）：本地曲库的「最近添加」只能靠它近似 */
+    private long mtimeOf(Song s) {
+        if (s == null || s.path == null) return 0;
+        Long v = mtimeCache.get(s.path);
+        if (v != null) return v;
+        long t = new File(s.path).lastModified();
+        mtimeCache.put(s.path, t);
+        return t;
     }
 
     private static String safe(String v) { return v == null ? "" : v; }
@@ -346,6 +382,10 @@ public class LocalMusicFragment extends Fragment
 
         groupBackBar.setVisibility(inGroup ? View.VISIBLE : View.GONE);
         if (inGroup) groupTitle.setText(openGroup.name);
+
+        // 分组（艺术家/专辑/文件夹）列表里没有统一的歌曲行，多选入口不该出现
+        if (btnSelect != null) btnSelect.setVisibility(groupMode ? View.GONE : View.VISIBLE);
+        if (groupMode && selecting) setSelecting(false);
 
         recyclerGroup.setVisibility(groupMode ? View.VISIBLE : View.GONE);
         recyclerLocal.setVisibility(groupMode ? View.GONE : View.VISIBLE);
@@ -406,6 +446,143 @@ public class LocalMusicFragment extends Fragment
         } else if (requestCode == 1) {
             Toast.makeText(requireContext(), R.string.permission_needed, Toast.LENGTH_LONG).show();
         }
+    }
+
+    // ---- 多选操作：一次处理多首，避免逐首点开菜单 ----
+
+    /** 进入 / 退出多选模式：只改列表与底部栏状态，不动数据 */
+    private void setSelecting(boolean on) {
+        if (selecting == on) return;
+        selecting = on;
+        if (adapter != null) adapter.setSelectionMode(on);
+        if (selectionBar != null) selectionBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        updateSelCount();
+    }
+
+    private void updateSelCount() {
+        int n = adapter == null ? 0 : adapter.selectedCount();
+        if (tvSelCount != null) tvSelCount.setText("已选 " + n + " 首");
+        if (btnSelAll != null) {
+            boolean all = adapter != null && adapter.isAllSelected();
+            btnSelAll.setText(all ? "取消全选" : "全选");
+        }
+    }
+
+    @Override
+    public void onSelectionChanged(int count) {
+        updateSelCount();
+    }
+
+    /** 批量加入歌单：先选目标歌单，也允许现场新建 */
+    private void batchAddToPlaylist() {
+        final List<Song> sel = adapter == null ? new ArrayList<>() : adapter.selectedSongs();
+        if (sel.isEmpty()) {
+            Toast.makeText(requireContext(), "先选几首歌", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<com.chumosplayer.util.PlaylistStore.Playlist> lists =
+                com.chumosplayer.util.PlaylistStore.load(requireContext());
+        String[] names = new String[lists.size() + 1];
+        names[0] = "＋ 新建歌单…";
+        for (int i = 0; i < lists.size(); i++) {
+            names[i + 1] = lists.get(i).name + "（" + lists.get(i).songs.size() + " 首）";
+        }
+        new android.app.AlertDialog.Builder(requireContext())
+                .setTitle("把 " + sel.size() + " 首加入歌单")
+                .setItems(names, (d, which) -> {
+                    if (which == 0) promptNewPlaylist(sel);
+                    else addAllTo(lists.get(which - 1), sel);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void promptNewPlaylist(final List<Song> sel) {
+        final android.widget.EditText et = new android.widget.EditText(requireContext());
+        et.setHint("歌单名称");
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad / 2, pad, pad / 2);
+        new android.app.AlertDialog.Builder(requireContext())
+                .setTitle("新建歌单")
+                .setView(et)
+                .setPositiveButton("创建", (d, w) -> {
+                    String name = et.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(requireContext(), "名称不能为空", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    addAllTo(com.chumosplayer.util.PlaylistStore.create(requireContext(), name), sel);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void addAllTo(com.chumosplayer.util.PlaylistStore.Playlist p, List<Song> sel) {
+        int added = 0;
+        for (Song s : sel) {
+            if (com.chumosplayer.util.PlaylistStore.addSong(requireContext(), p.id, s)) added++;
+        }
+        Toast.makeText(requireContext(),
+                "已加入「" + p.name + "」" + added + " 首"
+                        + (added < sel.size() ? "，其余已存在" : ""),
+                Toast.LENGTH_SHORT).show();
+        setSelecting(false);
+    }
+
+    /** 批量收藏：已在收藏里的自动跳过，并如实告知数量 */
+    private void batchFavorite() {
+        final List<Song> sel = adapter == null ? new ArrayList<>() : adapter.selectedSongs();
+        if (sel.isEmpty()) {
+            Toast.makeText(requireContext(), "先选几首歌", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int added = 0;
+        for (Song s : sel) {
+            if (com.chumosplayer.util.Favorites.add(requireContext(), s)) added++;
+        }
+        Toast.makeText(requireContext(),
+                added == 0 ? "所选歌曲都已在收藏里" : "已收藏 " + added + " 首",
+                Toast.LENGTH_SHORT).show();
+        if (adapter != null) adapter.refreshFavorites(requireContext());
+        setSelecting(false);
+    }
+
+    /** 批量删除：与单曲删除共用清理逻辑，只是循环执行并在最后统一刷新 */
+    private void confirmBatchDelete() {
+        final List<Song> sel = adapter == null ? new ArrayList<>() : adapter.selectedSongs();
+        if (sel.isEmpty()) {
+            Toast.makeText(requireContext(), "先选几首歌", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(requireContext())
+                .setTitle("删除 " + sel.size() + " 首歌曲")
+                .setMessage("将永久删除这些文件及其同名歌词 / 封面，并清理歌单、收藏、播放历史里的引用。"
+                        + "\n此操作不可恢复。")
+                .setPositiveButton("删除", (d, w) -> doDeleteBatch(sel))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doDeleteBatch(final List<Song> sel) {
+        final android.content.Context app = requireContext().getApplicationContext();
+        new Thread(() -> {
+            int ok = 0;
+            for (Song s : sel) {
+                try {
+                    if (deleteSongFiles(app, s)) ok++;
+                } catch (Exception ignore) { }
+            }
+            final int success = ok;
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                if (!isAdded()) return;
+                setSelecting(false);
+                reload();
+                Toast.makeText(requireContext(),
+                        "已删除 " + success + " / " + sel.size() + " 首",
+                        Toast.LENGTH_SHORT).show();
+            });
+        }, "batch-delete").start();
     }
 
     @Override
@@ -471,32 +648,10 @@ public class LocalMusicFragment extends Fragment
     private void doDelete(final Song song, final File f) {
         final android.content.Context app = requireContext().getApplicationContext();
         new Thread(() -> {
-            com.chumosplayer.playback.PlayService.stopIfPlayingPath(song.path);
             String name = f.getName();
             int dot = name.lastIndexOf('.');
             final String base = dot > 0 ? name.substring(0, dot) : name;
-            File dir = f.getParentFile();
-            if (dir != null) {
-                for (String ext : new String[]{".lrc", ".LRC", ".jpg", ".jpeg", ".png", ".webp"}) {
-                    File side = new File(dir, base + ext);
-                    if (side.exists()) side.delete();
-                }
-            }
-            if (song.id > 0) {
-                try {
-                    app.getContentResolver().delete(
-                            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                            android.provider.MediaStore.Audio.Media._ID + "=?",
-                            new String[]{String.valueOf(song.id)});
-                } catch (Exception ignore) { }
-            }
-            try {
-                com.chumosplayer.util.PlaylistStore.removeFromAll(app, song);
-                com.chumosplayer.util.Favorites.remove(app, song);
-                com.chumosplayer.util.PlayHistory.remove(app, song);
-            } catch (Exception ignore) { }
-            boolean ok = f.delete();
-            final boolean success = ok;
+            final boolean success = deleteSongFiles(app, song);
             if (!isAdded()) return;
             requireActivity().runOnUiThread(() -> {
                 if (!isAdded()) return;
@@ -506,6 +661,41 @@ public class LocalMusicFragment extends Fragment
                         success ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
             });
         }, "delete-song").start();
+    }
+
+    /**
+     * 删除一首歌的全部痕迹：先停播，再清同名侧车文件（歌词 / 封面）、媒体库记录、
+     * 歌单收藏历史里的引用，最后删音频本身。单曲与批量删除共用，保证两条路径行为一致。
+     *
+     * @return 音频文件是否真的被删除
+     */
+    private static boolean deleteSongFiles(android.content.Context app, Song song) {
+        com.chumosplayer.playback.PlayService.stopIfPlayingPath(song.path);
+        File f = new File(song.path == null ? "" : song.path);
+        String name = f.getName();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        File dir = f.getParentFile();
+        if (dir != null) {
+            for (String ext : new String[]{".lrc", ".LRC", ".jpg", ".jpeg", ".png", ".webp"}) {
+                File side = new File(dir, base + ext);
+                if (side.exists()) side.delete();
+            }
+        }
+        if (song.id > 0) {
+            try {
+                app.getContentResolver().delete(
+                        android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        android.provider.MediaStore.Audio.Media._ID + "=?",
+                        new String[]{String.valueOf(song.id)});
+            } catch (Exception ignore) { }
+        }
+        try {
+            com.chumosplayer.util.PlaylistStore.removeFromAll(app, song);
+            com.chumosplayer.util.Favorites.remove(app, song);
+            com.chumosplayer.util.PlayHistory.remove(app, song);
+        } catch (Exception ignore) { }
+        return f.delete();
     }
 
     /** 长按屏蔽：下载目录下的歌，屏蔽范围提到保存根目录 */

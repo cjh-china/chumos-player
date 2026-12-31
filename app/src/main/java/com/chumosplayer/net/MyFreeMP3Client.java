@@ -249,6 +249,11 @@ public class MyFreeMP3Client {
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(30000);
         conn.setRequestProperty("User-Agent", UA);
+        // B站 CDN（bilivideo / hdslb）校验 Referer，补上浏览器同款请求头
+        if (BilibiliClient.isBilibiliCdn(url)) {
+            conn.setRequestProperty("Referer", "https://www.bilibili.com/");
+            conn.setRequestProperty("Origin", "https://www.bilibili.com");
+        }
         conn.setInstanceFollowRedirects(false); // 手动跟随，兼容旧版本
         return conn;
     }

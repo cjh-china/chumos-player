@@ -33,6 +33,8 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
     private ImageView ivCover;
     private android.view.View coverContainer;
     private TextView tvTitle, tvSubtitle, tvCur, tvTotal;
+    /** 下一首预告（随机模式下隐藏） */
+    private TextView tvNpNext;
     private SeekBar seekBar;
     private ImageButton btnPlay;
     /** 播放模式按钮（列表循环/随机/单曲循环） */
@@ -168,6 +170,7 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
         coverContainer = findViewById(R.id.cover_container);
         tvTitle = findViewById(R.id.tv_np_title);
         tvSubtitle = findViewById(R.id.tv_np_subtitle);
+        tvNpNext = findViewById(R.id.tv_np_next);
         tvCur = findViewById(R.id.tv_np_cur);
         tvTotal = findViewById(R.id.tv_np_total);
         seekBar = findViewById(R.id.seek_np);
@@ -557,13 +560,18 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
             if (song != null) {
                 tvTitle.setText(song.title);
                 tvSubtitle.setText(song.subtitle());
+                updateNextHint(song);
                 // 加载前先当作"有封面"（不转），等结果回来再决定是否旋转占位黑胶
                 hasRealCover = true;
                 CoverLoader.load(ivCover, song, has -> runOnUiThread(() -> {
                     hasRealCover = has;
                     updateCoverSpin(isPlayingNow);
+                    // 封面就绪后再取主色，避免拿到占位黑胶的灰
+                    applyCoverBackdrop();
                 }));
                 bindLyrics(song);
+            } else if (tvNpNext != null) {
+                tvNpNext.setVisibility(View.GONE);
             }
             updateCoverSpin(playing);
             refreshTools();
@@ -587,6 +595,85 @@ public class NowPlayingActivity extends AppCompatActivity implements PlayService
             // 真实封面：转正，避免残留角度
             if (hasRealCover) ivCover.setRotation(0f);
         }
+    }
+
+    /** 下一首预告：随机模式无法预告、没有下一首时隐藏，不给用户看假的确定性 */
+    private void updateNextHint(Song cur) {
+        if (tvNpNext == null) return;
+        Song next = playService != null ? playService.nextSong() : null;
+        if (next == null || next == cur) {
+            tvNpNext.setVisibility(View.GONE);
+            return;
+        }
+        String t = next.title == null ? "未知歌曲" : next.title;
+        String a = next.artist == null ? "" : next.artist.trim();
+        tvNpNext.setText("下一首 · " + t + (a.isEmpty() ? "" : " — " + a));
+        tvNpNext.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * 用当前封面主色给整页铺一层极淡的上下渐变，让播放页带上"这张专辑的氛围"，
+     * 同时不牺牲可读性：饱和度压到 0.22 以内、亮度固定在背景侧，
+     * 正文用的仍是 text_primary，对比度不受封面明暗影响。
+     */
+    private void applyCoverBackdrop() {
+        android.view.ViewGroup content = findViewById(android.R.id.content);
+        if (content == null || content.getChildCount() == 0) return;
+        View root = content.getChildAt(0);
+        if (root == null) return;
+
+        boolean night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+
+        int bg = resolveThemeColor(R.attr.appBg, R.color.app_bg);
+        int top = coverTint(night);
+        if (top == 0) {
+            top = resolveThemeColor(R.attr.appAccentSoft, R.color.soft_indigo);
+        }
+        root.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{top, bg}));
+    }
+
+    /** 取封面缩略平均色并压成柔和背景色；无真实封面时返回 0 表示不可用 */
+    private int coverTint(boolean night) {
+        if (!hasRealCover) return 0;   // 占位黑胶的灰不要参与配色
+        android.graphics.drawable.Drawable d = ivCover == null ? null : ivCover.getDrawable();
+        if (!(d instanceof android.graphics.drawable.BitmapDrawable)) return 0;
+        android.graphics.Bitmap src =
+                ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+        if (src == null || src.isRecycled()) return 0;
+        final int n = 8;
+        android.graphics.Bitmap small =
+                android.graphics.Bitmap.createScaledBitmap(src, n, n, true);
+        long r = 0, g = 0, b = 0;
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                int p = small.getPixel(x, y);
+                r += (p >> 16) & 0xFF;
+                g += (p >> 8) & 0xFF;
+                b += p & 0xFF;
+            }
+        }
+        if (small != src) small.recycle();
+        int count = n * n;
+        return soften((int) (r / count), (int) (g / count), (int) (b / count), night);
+    }
+
+    /** 平均色 → 低饱和、固定亮度的背景色 */
+    private static int soften(int r, int g, int b, boolean night) {
+        float[] hsv = new float[3];
+        android.graphics.Color.RGBToHSV(r, g, b, hsv);
+        hsv[1] = Math.min(hsv[1], 0.22f);
+        hsv[2] = night ? 0.16f : 0.94f;
+        return android.graphics.Color.HSVToColor(hsv);
+    }
+
+    private int resolveThemeColor(int attr, int fallbackRes) {
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(attr, tv, true) && tv.data != 0) return tv.data;
+        return getResources().getColor(fallbackRes);
     }
 
     @Override

@@ -20,6 +20,17 @@
         android:background="?attr/appAccent"
         android:visibility="gone" />
 
+    <!-- 多选模式的勾选圈：默认隐藏，进入选择态才出现，避免挤占正常浏览的横向空间 -->
+    <ImageView
+        android:id="@+id/iv_select"
+        android:layout_width="36dp"
+        android:layout_height="@dimen/touch_target"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_circle"
+        android:visibility="gone"
+        android:contentDescription="选择此歌曲" />
+
     <ImageView
         android:id="@+id/iv_cover"
         android:layout_width="@dimen/cover_list"

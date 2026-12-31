@@ -97,6 +97,75 @@ public class PlayService extends Service implements
         }
     };
 
+    /** 睡眠定时最后 30 秒开始渐弱，避免"啪一下静音"的突兀（不足 40 秒的定时不启用） */
+    private final Runnable sleepFadeTask = new Runnable() {
+        @Override public void run() {
+            if (sleepDeadline <= 0) return;
+            fadeOutForSleep(30000L);
+        }
+    };
+
+    // ---- 音量淡入 / 渐弱 ----
+
+    private final android.os.Handler volHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable fadeRunnable;
+
+    /** 约 350ms 内把音量从 0 线性升到 1，消除起播与切歌时的突变感 */
+    private void fadeIn() {
+        cancelFade();
+        if (!prepared) return;
+        final int steps = 12;
+        final long stepMs = 28L;
+        try { player.setVolume(0f, 0f); } catch (Exception ignore) { }
+        fadeRunnable = new Runnable() {
+            private int i = 0;
+            @Override public void run() {
+                if (!prepared) return;
+                i++;
+                float v = Math.min(1f, (float) i / steps);
+                try { player.setVolume(v, v); } catch (Exception ignore) { }
+                if (i < steps) volHandler.postDelayed(this, stepMs);
+            }
+        };
+        volHandler.postDelayed(fadeRunnable, stepMs);
+    }
+
+    /** 在 durationMs 内线性降到 0（睡眠定时收尾用） */
+    private void fadeOutForSleep(long durationMs) {
+        cancelFade();
+        if (!prepared) return;
+        final int steps = 30;
+        final long stepMs = Math.max(150L, durationMs / steps);
+        fadeRunnable = new Runnable() {
+            private int i = 0;
+            @Override public void run() {
+                if (!prepared) return;
+                i++;
+                float v = Math.max(0f, 1f - (float) i / steps);
+                try { player.setVolume(v, v); } catch (Exception ignore) { }
+                if (i < steps) volHandler.postDelayed(this, stepMs);
+            }
+        };
+        volHandler.postDelayed(fadeRunnable, stepMs);
+    }
+
+    private void cancelFade() {
+        if (fadeRunnable != null) {
+            volHandler.removeCallbacks(fadeRunnable);
+            fadeRunnable = null;
+        }
+    }
+
+    /** 下一首将播放什么：随机模式无法预告返回 null，单曲循环返回当前曲 */
+    public Song nextSong() {
+        if (queue.isEmpty() || index < 0) return null;
+        if (playMode == com.chumosplayer.util.SettingsManager.MODE_SHUFFLE) return null;
+        if (playMode == com.chumosplayer.util.SettingsManager.MODE_SINGLE) return currentSong();
+        int n = ((index + 1) % queue.size() + queue.size()) % queue.size();
+        return queue.get(n);
+    }
+
     // ---- A-B 片段复读（v2.1 新增）----
     /** 片段起点 / 终点（毫秒）；start < 0 表示未启用 */
     private int abStartMs = -1;
@@ -533,6 +602,17 @@ public class PlayService extends Service implements
             // WebDAV 等需要鉴权的地址：把 Authorization 头一并交给播放器
             java.util.Map<String, String> headers = s.online
                     ? com.chumosplayer.net.WebDavClient.headersIfWebDav(this, src) : null;
+            // B站 CDN 音频流需要 Referer / 浏览器 UA，合并进播放器请求头
+            if (s.online) {
+                java.util.Map<String, String> cdnHeaders =
+                        com.chumosplayer.net.BilibiliClient.cdnHeaders(src);
+                if (cdnHeaders != null) {
+                    headers = headers == null
+                            ? new java.util.HashMap<String, String>()
+                            : new java.util.HashMap<>(headers);
+                    headers.putAll(cdnHeaders);
+                }
+            }
             if (headers != null) {
                 // 公开 API 里带 headers 的只有 (Context, Uri, Map) 这个重载
                 player.setDataSource(this, android.net.Uri.parse(src), headers);
@@ -566,6 +646,8 @@ public class PlayService extends Service implements
         widgetSong = null;
         widgetPlaying = false;
         sleepHandler.removeCallbacks(sleepTask);
+        sleepHandler.removeCallbacks(sleepFadeTask);
+        cancelFade();
         sleepDeadline = 0;
         sleepOnSongEnd = false;
         clearAbRepeat();
@@ -614,10 +696,14 @@ public class PlayService extends Service implements
     /** 设置睡眠定时：minutes > 0 表示多少分钟后暂停，0 表示取消定时 */
     public void setSleepMinutes(int minutes) {
         sleepHandler.removeCallbacks(sleepTask);
+        sleepHandler.removeCallbacks(sleepFadeTask);
         sleepDeadline = 0;
         if (minutes > 0) {
-            sleepDeadline = android.os.SystemClock.elapsedRealtime() + minutes * 60000L;
-            sleepHandler.postDelayed(sleepTask, minutes * 60000L);
+            long total = minutes * 60000L;
+            sleepDeadline = android.os.SystemClock.elapsedRealtime() + total;
+            sleepHandler.postDelayed(sleepTask, total);
+            // 最后 30 秒渐弱；定时太短时不渐弱，否则一设就小声
+            if (total > 40000L) sleepHandler.postDelayed(sleepFadeTask, total - 30000L);
         }
         notifyState(isPlaying()); // 通知界面刷新定时标签
     }
@@ -639,12 +725,16 @@ public class PlayService extends Service implements
     /** 定时触发：暂停并回到开头，方便醒来接着听 */
     private void fireSleep(String msg) {
         sleepHandler.removeCallbacks(sleepTask);
+        sleepHandler.removeCallbacks(sleepFadeTask);
+        cancelFade();
         sleepDeadline = 0;
         sleepOnSongEnd = false;
         if (index >= 0 && prepared) {
             try {
                 if (player.isPlaying()) player.pause();
                 player.seekTo(0);
+                // 渐弱可能把音量留在 0，恢复目标音量，保证醒来续播时声音正常
+                player.setVolume(1f, 1f);
             } catch (Exception ignore) { }
         }
         notifyState(false);
@@ -812,7 +902,10 @@ public class PlayService extends Service implements
     @Override
     public void onPrepared(MediaPlayer mp) {
         prepared = true;
+        // 先静音起播再淡入：切歌时不会出现"直接满音量"的突变
+        try { mp.setVolume(0f, 0f); } catch (Exception ignore) { }
         mp.start();
+        fadeIn();
         // 应用用户设置的播放速度
         try {
             setSpeed(com.chumosplayer.util.SettingsManager.getSpeed(this));
@@ -1091,6 +1184,8 @@ public class PlayService extends Service implements
         sInstance = null;
         statsHandler.removeCallbacks(statsTick);
         sleepHandler.removeCallbacks(sleepTask);
+        sleepHandler.removeCallbacks(sleepFadeTask);
+        cancelFade();
         abHandler.removeCallbacks(abTick);
         if (shakeRegistered) {
             try { sensorManager.unregisterListener(shakeListener); } catch (Exception ignore) { }

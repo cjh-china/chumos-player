@@ -348,7 +348,7 @@ public final class SettingsManager {
     public static int getSortMode(Context c) {
         try {
             int v = sp(c).getInt("local_sort_mode", 0);
-            return (v >= 0 && v <= 3) ? v : 0;
+            return (v >= 0 && v <= 5) ? v : 0;
         } catch (Exception e) {
             return 0;
         }
